@@ -840,6 +840,42 @@ function boxVisible(planes, mn, mx) {
   return true;
 }
 
+/* Loose arms: each is a two-bone verlet chain hanging from the shoulder (positions in bike space relative to the shoulder).
+   Gravity follows the bike's roll and pitch, plus the bike's own accelerations and a wind streaming them backwards. */
+/* the free arms have no collision with the rider or the bike: they swing through them to wherever the road is */
+const ARM_L1 = 0.36, ARM_L2 = 0.355;
+function armsInit(s) {
+  const a = new Float32Array(24);
+  for (let k = 0; k < 2; k++) { const side = k === 0 ? -1 : 1, o = k * 12; a.set([side*0.12, -0.27, -0.1, side*0.14, -0.55, -0.12, side*0.12, -0.27, -0.1, side*0.14, -0.55, -0.12], o); }
+  s.ag = a;
+}
+function armsStep(s, dt, accF, accY, roll) {
+  if (!s.ag) armsInit(s);
+  const a = s.ag, v = Math.abs(s.v || 0), pit = Math.max(-0.5, s.th || 0);
+  const gx = -9.8 * Math.sin(roll) + (s.lean || 0) * 7, gy = -11 * Math.cos(roll) * Math.cos(pit) + accY, gz = 9.8 * Math.sin(pit) - accF - Math.min(4, v * 0.3), gust = Math.max(0.3, Math.min(1, v / 8));
+  const dragX = s.armDrag * -10, dragY = s.armDrag * -12;
+  s.armPh = (s.armPh || 0) + dt * (4 + v * 0.35);
+  const n = 2, h = dt / n;
+  for (let it = 0; it < n; it++) for (let k = 0; k < 2; k++) {
+    const o = k * 12, side = k === 0 ? -1 : 1, free = k === (s.freeK | 0) ? Math.max(s.onehand, s.nohands || 0) : (s.nohands || 0);
+    if (free < 0.02 && !s.air) { // arms on the bars: keep the chain hanging near rest so it is ready when released
+      for (let i = 0; i < 12; i++) a[o + i] += ((i % 6 < 3 ? [side*0.12, -0.27, -0.1] : [side*0.14, -0.55, -0.12])[i % 3] - a[o + i]) * Math.min(1, 8 * h);
+      continue;
+    }
+    const ph = (s.armPh || 0) + k * 2.1, ax = gx + (k === (s.freeK | 0) || s.nohands > 0.5 ? dragX * (s.freeK ? -1 : 1) : 0) + Math.sin(ph * 1.7) * 16 * gust + (s.swayV || 0) * 26, ay = gy + (k === (s.freeK | 0) || s.nohands > 0.5 ? dragY : 0) + Math.sin(ph * 2.3 + 1) * 10 * gust, az = gz + Math.sin(ph * 1.3 + 2) * 10 * gust;
+    for (let p = 0; p < 2; p++) {
+      const q = o + p * 3, pq = o + 6 + p * 3, damp = 0.984;
+      const nx = a[q] + (a[q] - a[pq]) * damp + ax * h * h, ny = a[q+1] + (a[q+1] - a[pq+1]) * damp + ay * h * h, nz = a[q+2] + (a[q+2] - a[pq+2]) * damp + az * h * h;
+      a[pq] = a[q]; a[pq+1] = a[q+1]; a[pq+2] = a[q+2]; a[q] = nx; a[q+1] = ny; a[q+2] = nz;
+    }
+    for (let c = 0; c < 5; c++) {
+      let d = Math.hypot(a[o], a[o+1], a[o+2]) || 1e-4, f = ARM_L1 / d; a[o] *= f; a[o+1] *= f; a[o+2] *= f;
+      let dx = a[o+3] - a[o], dy = a[o+4] - a[o+1], dz = a[o+5] - a[o+2]; d = Math.hypot(dx, dy, dz) || 1e-4; f = ARM_L2 / d;
+      a[o+3] = a[o] + dx * f; a[o+4] = a[o+1] + dy * f; a[o+5] = a[o+2] + dz * f;
+    }
+  }
+}
+const SEAT_DUR = { tap:0.75, criss:1.0, cancan:0.95, nac:0.85 };
 const HAND0 = { turn:1, grip:1, brake:1, steer:1, slide:1 };
 const NOSENS = { steer:1, thr:1, brk:1, wh:1 }, NOWH = { rise:1, cap:null };
 const HANDLING = { arcade:{ turn:1.3, grip:1.25, brake:1.2, steer:1.12, slide:0.5 }, standard:HAND0, realistic:{ turn:0.8, grip:0.85, brake:0.9, steer:0.92, slide:1.5 } };
@@ -913,7 +949,7 @@ function effectiveSpec(base, tune) {
 
 function newBikeState(x = 0, z = 0, heading = 0) {
   return { x, z, y:0, psi:heading, v:0, th:0, om:0, lean:0, sway:0, swayV:0, steer:0,
-    thr:0, brk:0, fbrk:0, shift:0, stand:false, onehand:0, leg:0,
+    thr:0, brk:0, fbrk:0, shift:0, stand:false, onehand:0, leg:0, nohands:0, seatStand:0, swA:0, swV:0, seatK:'', seatU:0, seatD:1, seatHeld:false, armX:0, armY:0, armZ:0, armVX:0, armVY:0, armVZ:0, armDrag:0, freeK:0, ag:null, pvy:0,
     air:false, vy:0, spin:0, spinRate:0, airTime:0, crouch:0, hopCharge:0,
     slip:0, susF:0, susFV:0, susR:0, susRV:0, wheel:0, batt:1, crashed:false, crashT:0, crashWhy:'',
     prevShift:0, yankCool:0, scrape:false, skid:0, accel:0, dist:0, stoppie:false, noise:0, t:0 };
@@ -946,9 +982,10 @@ function stepBike(s, inp, sp, assist, env, dt) {
 
   // ---- control smoothing (keyboards are on/off; analog inputs pass through quickly)
   const SN = env.sens || NOSENS, WH = env.wh || NOWH;
+  if (s.nohands > 0.02) inp = Object.assign({}, inp, { steer:(inp.steer || 0) * (1 - 0.5 * s.nohands), lean:s.nohands > 0.3 ? Math.min(0, inp.lean || 0) : inp.lean, hop:s.nohands > 0.3 ? false : inp.hop });   // no hands: no pulling up and no hopping, but you can still push the front down with the forward arrow   // no hands: you can only lean the bike round
   const thrT = s.batt > 0.001 ? clamp((inp.throttle || 0) * SN.thr, 0, 1) : 0;
   s.thr = approach(s.thr, thrT, (thrT > s.thr ? (inp.analog ? 12 : 3.4) * (sp.punch || 1) : (inp.analog ? 14 : 7)) * dt);
-  const brkIn = clamp((inp.brake || 0) * SN.brk, 0, 1), frontIn = clamp((inp.front || 0) * SN.brk, 0, 1);
+  const brkIn = clamp((inp.brake || 0) * SN.brk, 0, 1), frontIn = s.nohands > 0.3 ? 0 : clamp((inp.front || 0) * SN.brk, 0, 1);
   s.brk = approach(s.brk, brkIn, (brkIn > s.brk ? 22 : 16) * dt);
   s.fbrk = approach(s.fbrk, frontIn, (frontIn > s.fbrk ? 10 : 14) * dt);
   const shiftT = clamp((inp.lean || 0) * SN.wh, -1, 1);
@@ -956,6 +993,17 @@ function stepBike(s, inp, sp, assist, env, dt) {
   s.stand = !!inp.stand;
   s.onehand = approach(s.onehand, inp.onehand ? 1 : 0, 4 * dt);
   s.leg = approach(s.leg, inp.leg ? 1 : 0, 4 * dt);
+  if ((inp.onehand && s.onehand < 0.05) || (inp.nohands && (s.nohands || 0) < 0.05)) s.freeK = (s.lean || 0) < -0.12 ? 1 : 0;   // lean left when you let go and the left arm is the free one
+  s.nohands = approach(s.nohands || 0, inp.nohands && !s.crashed ? 1 : 0, 5 * dt);
+  /* seat stand: one foot on the seat, the other leg dangles and swings slowly with the bike's movement */
+  s.seatStand = approach(s.seatStand || 0, inp.seatstand && !s.crashed && !s.air ? 1 : 0, 3 * dt);
+  if (s.seatStand > 0.02) {
+    const acc = clamp(s.accel || 0, -8, 8), turn = (s.steer || 0) * Math.min(1, Math.abs(s.v) / 8);
+    s.swV += (-4.5 * (s.swA + Math.max(0, s.th || 0)) - 0.55 * s.swV - acc * 0.11 + Math.sin((s.t || 0) * 1.3) * 0.22 + turn * 0.5 + (s.air ? 0 : (s.susFV || 0) * 0.35)) * dt;
+    s.swA = clamp(s.swA + s.swV * dt, -1.5, 0.95);
+    inp = Object.assign({}, inp, { hop:false });   /* hops are off, but the wheelie controls work */
+  } else { s.swA *= 0.9; s.swV *= 0.9; }
+  if (s.seatK) { s.seatK = ''; s.seatU = 0; }   // seat tricks were removed
   s.yankCool = Math.max(0, s.yankCool - dt);
 
   const ground = env.ground(s.x, s.z);
@@ -1046,7 +1094,7 @@ function stepBike(s, inp, sp, assist, env, dt) {
   if (s.th > 0.12 && !s.air) {
     s.noise = clamp(s.noise + (env.rand() - 0.5) * 9 * dt - s.noise * 1.6 * dt, -1, 1);
     const selfRight = 1.2 + Math.max(0, s.v) * 0.55;
-    const trick = 1 + s.onehand * 0.7 + s.leg * 0.5;
+    const trick = 1 + s.onehand * 0.7 + s.leg * 0.5 + (s.nohands || 0) * 1.1 + (s.seatK ? 0.5 : 0);
     const acc = s.sway * (2.0 - selfRight) + s.noise * 2.1 * A.sway * trick - s.swayV * 2.0 - (inp.steer || 0) * 2.4 * A.sway / (1 + Math.max(0, s.v) * 0.2);
     s.swayV += acc * dt; s.sway += s.swayV * dt;
     if (Math.abs(s.sway) > 0.72) { crash(s, 'Lost side balance', ev); if (s.crashed) return ev; }
@@ -1065,6 +1113,18 @@ function stepBike(s, inp, sp, assist, env, dt) {
     yawRate = s.steer * curv * s.v;
     if (onRear) yawRate = s.steer * Math.min(0.85, latMax * 0.5 / Math.max(av, 2)) * Math.sign(s.v || 1) * clamp(av / 2, 0, 1);
     s.psi += yawRate * dt;
+    {   // the free arm is a loose spring: it lags the bike, flops over bumps and swings out in turns; leaning hard to that side drops it to the road
+      const w = Math.max(s.onehand, s.nohands || 0), lean = s.lean || 0;
+      /* hand drag only happens in a high wheelie, about the 11 o'clock position (front wheel up past ~0.8 rad), going straight */
+      const dragT = (s.onehand > 0.5 || s.nohands > 0.5) && !s.air && s.th > 0.8 && s.th < 1.3 && Math.abs(s.v) > 3 && Math.abs(s.steer || 0) < 0.3 ? clamp((s.th - 0.8) / 0.1, 0, 1) : 0;
+      s.armDrag = approach(s.armDrag || 0, dragT, 5 * dt);
+      const tx = lean * 0.45 * w + (s.nohands > s.onehand ? 0 : 0), ty = -0.32 * w - s.armDrag * 0.5, tz = -clamp(s.accel || 0, -8, 8) * 0.03 * w;
+      const kx = 70, c = 6.5;
+      s.armVX += (-kx * (s.armX - tx) - c * s.armVX) * dt; s.armVY += (-kx * (s.armY - ty) - c * s.armVY - (s.susFV + s.susRV) * 6) * dt; s.armVZ += (-kx * (s.armZ - tz) - c * s.armVZ) * dt;
+      s.armX = clamp(s.armX + s.armVX * dt, -0.5, 0.5); s.armY = clamp(s.armY + s.armVY * dt, -0.6, 0.4); s.armZ = clamp(s.armZ + s.armVZ * dt, -0.5, 0.5);
+    }
+    armsStep(s, dt, clamp(s.accel || 0, -10, 10), clamp(-(s.vy - (s.pvy || 0)) / Math.max(dt, 1e-3), -30, 30) * 0.5 - (s.susFV + s.susRV) * 4, (s.lean || 0) * 0.55 + (s.sway || 0) * 0.4);
+    s.pvy = s.vy;
     // sliding: ask for more cornering than the tyres have (fast, wet, loose ground, locked rear wheel) and the back steps out
     const lat = av * Math.abs(yawRate), lockT = (s.brk > 0.55 && av > 6 && Math.abs(s.steer) > 0.25) ? (s.brk - 0.4) * 4 : 0;
     const over = Math.max(0, lat - mu * G * (env.hand || HAND0).grip) * 0.4 * clamp((av - 7) / 8, 0, 1) + lockT + (s.thr > 0.8 && !onRear && mu < 0.75 && av > 3 ? Math.abs(s.steer) * (0.75 - mu) * 5 : 0);
@@ -1188,6 +1248,31 @@ function makeRag(s, mode, sg, sp0) {
     rg[i*3] = p[0]; rg[i*3+1] = p[1]; rg[i*3+2] = p[2]; rgp[i*3] = p[0] - vx * dt; rgp[i*3+1] = p[1] - vy * dt; rgp[i*3+2] = p[2] - vz * dt;
   });
   return { rg, rgp };
+}
+
+/* a pedestrian knocked over: the same verlet ragdoll, built from a standing pose */
+function makePedRag(x, y, z, psi, vx, vz, vy) {
+  const y0 = y + 0.9, l = [Math.cos(psi), -Math.sin(psi)];
+  const at = (lf, up) => [x + l[0] * lf, y0 + up, z + l[1] * lf];
+  const P = [at(0, 0.7), at(0, 0.53), at(0, 0), at(0.185, 0.47), at(-0.185, 0.47), at(0.2, 0.19), at(-0.2, 0.19), at(0.2, -0.09), at(-0.2, -0.09), at(0.095, -0.02), at(-0.095, -0.02), at(0.11, -0.45), at(-0.11, -0.45), at(0.11, -0.88), at(-0.11, -0.88)];
+  const rg = new Float32Array(45), rgp = new Float32Array(45), dt = 1 / 60, sp = Math.hypot(vx, vz), om = 1.5 + Math.min(4, sp * 0.18), sw = (Math.random() - 0.5) * 3;
+  P.forEach((q, i) => {
+    const h = q[1] - y0, ax = vx / (sp || 1), az = vz / (sp || 1), ux = vx + ax * om * h + l[0] * sw * h, uz = vz + az * om * h + l[1] * sw * h, uy = vy + Math.max(0, h) * 1.4;
+    rg[i*3] = q[0]; rg[i*3+1] = q[1]; rg[i*3+2] = q[2]; rgp[i*3] = q[0] - ux * dt; rgp[i*3+1] = q[1] - uy * dt; rgp[i*3+2] = q[2] - uz * dt;
+  });
+  return { rg, rgp, x, y:y0, z, vx, vy, vz };
+}
+/* push a ragdoll's points out of a moving box (a car or a bike) and hand them its speed */
+function ragVsBox(r, bx, bz, psi, hl, hw, top, bvx, bvz, dt) {
+  const rg = r.rg, rgp = r.rgp, s = Math.sin(psi), c = Math.cos(psi); let hit = 0;
+  for (let i = 0; i < 15; i++) {
+    const o = i * 3, dx = rg[o] - bx, dz = rg[o+2] - bz, lz = dx * s + dz * c, lx = dx * c - dz * s;
+    if (rg[o+1] > top + 0.1 || Math.abs(lz) > hl + 0.1 || Math.abs(lx) > hw + 0.1) continue;
+    const pz = hl + 0.1 - Math.abs(lz), px = hw + 0.1 - Math.abs(lx);
+    if (pz < px) { const k = lz < 0 ? -pz : pz; rg[o] += s * k; rg[o+2] += c * k; } else { const k = lx < 0 ? -px : px; rg[o] += c * k; rg[o+2] -= s * k; }
+    rgp[o] = rg[o] - bvx * dt * 1.05; rgp[o+2] = rg[o+2] - bvz * dt * 1.05; rgp[o+1] = rg[o+1] - Math.min(0.06, 0.012 + Math.hypot(bvx, bvz) * 0.004); hit++;
+  }
+  return hit;
 }
 function stepRag(r, env, dt, ev) {
   const rg = r.rg, rgp = r.rgp, n = 15, h = Math.min(dt, 1 / 30);
@@ -2568,6 +2653,14 @@ class Traffic {
       }
     }
     for (const p of this.peds) this.updatePed(p, dt, focus, player);
+    for (const p of this.peds) {   // a car that reaches a walking pedestrian sends them flying
+      if (p.down || Math.abs(p.x - focus.x) > 120 || Math.abs(p.z - focus.z) > 120) continue;
+      for (const c of this.cars) {
+        if (c.rider || c.v < 2.5 || Math.abs(c.x - p.x) > 4 || Math.abs(c.z - p.z) > 4) continue;
+        const dx = p.x - c.x, dz = p.z - c.z, lz = dx * Math.sin(c.psi) + dz * Math.cos(c.psi), lx = dx * Math.cos(c.psi) - dz * Math.sin(c.psi);
+        if (Math.abs(lz) < c.L / 2 + 0.2 && Math.abs(lx) < c.W / 2 + 0.2) { p.down = true; p.downT = 0; p.cross = null; p.vx = Math.sin(c.psi) * c.v * 0.8 - Math.cos(c.psi) * lx * 0.5; p.vz = Math.cos(c.psi) * c.v * 0.8 + Math.sin(c.psi) * lx * 0.5; p.vy = 2.5 + c.v * 0.25; p.y = 0.05; p.psi = c.psi + Math.PI; p.bleed = 3; this.events.push({ type:'pedhit', x:p.x, z:p.z, v:c.v }); break; }
+      }
+    }
   }
   /* a rider that got knocked off: the rider tumbles, the bike slides to a stop, then they are replaced */
   knock(c, s) {
@@ -2736,7 +2829,17 @@ class Traffic {
     return false;
   }
   updatePed(p, dt, focus, player) {
-    if (p.down) { p.downT += dt; p.x += p.vx * dt; p.z += p.vz * dt; const k = Math.exp(-(p.y > 0.02 ? 0.4 : 2.6) * dt); p.vx *= k; p.vz *= k; p.moving = false; if (p.y > 0 || p.vy > 0) { p.y += p.vy * dt; p.vy -= 11 * dt; p.rot += (p.spin || 0) * dt; if (p.y <= 0) { p.y = 0; p.vy = Math.abs(p.vy) > 2.5 ? -p.vy * 0.28 : 0; p.spin *= 0.4; } } if (p.downT > 14) { p.down = false; this.placePed(p, focus, 80, 190); } return; }
+    if (p.down) {
+      p.downT += dt; p.moving = false;
+      if (!p.rag) p.rag = makePedRag(p.x, p.y || 0, p.z, p.psi, p.vx, p.vz, p.vy || 2.5);
+      const r = p.rag, h = Math.min(dt, 1 / 30);
+      for (const c of this.cars) { if (Math.abs(c.x - r.x) > 7 || Math.abs(c.z - r.z) > 7) continue; if (ragVsBox(r, c.x, c.z, c.psi, c.L / 2, c.W / 2, 1.5, Math.sin(c.psi) * c.v, Math.cos(c.psi) * c.v, h)) p.bleed = Math.max(p.bleed || 0, 1); }
+      if (player && !player.crashed && Math.abs(player.x - r.x) < 3 && Math.abs(player.z - r.z) < 3) ragVsBox(r, player.x, player.z, player.psi, 0.9, 0.3, 1.2, Math.sin(player.psi) * player.v, Math.cos(player.psi) * player.v, h);
+      stepRag(r, this.fenv, dt, []);
+      p.x = r.x; p.z = r.z; p.y = r.y;
+      if (p.downT > 14) { p.down = false; p.rag = null; this.placePed(p, focus, 80, 190); }
+      return;
+    }
     if (Math.hypot(p.x - focus.x, p.z - focus.z) > 230) { this.placePed(p, focus, 80, 190); return; }
     let x, z, tx, tz, moving = true;
     if (p.cross) {
@@ -2847,7 +2950,8 @@ class Sound {
     this.set(this.wind.g.gain, quiet * Math.min(0.5, v*v * 0.00055)); this.set(this.wind.f.frequency, 250 + v * 38);
     this.set(this.tire.g.gain, quiet * (s.air ? 0 : Math.min(0.09, v * 0.004) * (1 + o.wet * 2))); this.set(this.tire.f.frequency, 500 + v * 30 + o.wet * 2200);
     this.set(this.skid.g.gain, quiet * s.skid * 0.22, 0.03);
-    this.set(this.scrape.g.gain, quiet * (s.scrape && !s.crashed ? 0.3 : 0), 0.02);
+    this.set(this.scrape.g.gain, quiet * ((s.scrape && !s.crashed ? 0.3 : 0) + (s.armDrag > 0.5 && !s.crashed ? 0.16 * (0.5 + 0.5 * Math.min(1, v / 12)) : 0)), 0.02);
+    this.set(this.skid.g.gain, quiet * (s.skid * 0.22 + (s.armDrag > 0.5 && !s.crashed ? 0.07 : 0)), 0.03);
     this.set(this.rain.g.gain, quiet * o.wet * 0.12, 0.3);
     this.set(this.city.g.gain, quiet * (o.night ? 0.09 : 0.17), 0.5);
     this.cityT -= dt;
@@ -2900,40 +3004,86 @@ function riderPose(geo, s, t) {
   const sty = geo.style, st = s.standAmt || 0, sh = s.shift || 0, th = Math.max(0, s.th), cr = s.crouch || 0;
   const sit = [0, geo.seatY + 0.11 - 0.02*Math.abs(sh), geo.wb*0.27 - Math.max(0, sh)*0.13 + Math.max(0, -sh)*0.14];
   const up = [0, geo.peg[1] + 0.82 - cr*0.2, geo.peg[2] - 0.03 - sh*0.17];
-  const hip = V.lerp(sit, up, st);
+  const SS = s.seatStand || 0;
+  const hip = V.lerp(V.lerp(sit, up, st), [0, geo.seatY + 0.5, sit[2] - 0.02], SS);   /* seat stand: up on one foot on the seat */
   // cornering: the body hangs off the inside, the more so the faster and the harder the lean
   const ln = s.lean || 0, spd = Math.abs(s.v || 0), lk = clamp(ln / 0.45, -1, 1), fastK = clamp((spd - 3) / 10, 0, 1);
   hip[0] += -lk * (0.05 + 0.16 * fastK) * (1 - 0.5 * st);
   hip[1] -= Math.abs(lk) * 0.03 * fastK;
+  const AD = s.armDrag || 0, ADB = AD * ((s.nohands || 0) > 0.5 ? 1 : 0.6), FK = s.freeK ? 1 : 0, FS = FK ? -1 : 1;   // FS: +1 when the free arm is the right one
+  const WB = clamp(((s.th || 0) - 0.15) / 0.35, 0, 1);   /* in a wheelie the drag hangs off the back, not the side */
+  hip[0] -= FS * ADB * 0.12 * (1 - WB); hip[2] -= ADB * WB * 0.3; hip[1] += ADB * WB * 0.06; hip[1] -= ADB * 0.05 + Math.min(0.35, s.dragDrop || 0);   // arm drag: the whole rider hangs off the inside and drops low
   let a = 0.36 + st*0.16 + (sty === 'sport' ? 0.5*(1-st) : 0) - (sty === 'street' || sty === 'moped' ? 0.18*(1-st) : 0) + th*0.38 - sh*0.28 + cr*0.22;
+  const SU = s.seatU || 0, SK = s.seatK || '', SE = Math.sin(Math.PI * SU), SD = s.seatD || 1;
+  if (SK === 'tap') hip[1] += 0.26 * Math.abs(Math.sin(2 * Math.PI * SU));
+  else if (SK === 'criss') hip[1] += 0.14 * SE;
+  else if (SK === 'cancan') { hip[1] += 0.12 * SE; hip[0] -= SD * 0.09 * SE; }
+  else if (SK === 'nac') { hip[1] += 0.1 * SE; hip[2] += 0.1 * SE; }
   const gripPt = side => {
     const g = [side*geo.grip[0], geo.grip[1], geo.grip[2]], h = geo.head, an = s.steerVis || 0, dx = g[0] - h[0], dz = g[2] - h[2];
     return [h[0] + dx*Math.cos(an) + dz*Math.sin(an), g[1] + (s.susF || 0), h[2] - dx*Math.sin(an) + dz*Math.cos(an)];
   };
-  const bx = -lk * (0.2 + 0.16 * fastK);
+  const bx = -lk * (0.2 + 0.16 * fastK) - FS * AD * 0.6;
   const shoulderAt = ang => V.add(hip, [bx*0.46, Math.cos(ang)*0.46, Math.sin(ang)*0.46]);
   const mg = V.lerp(gripPt(1), gripPt(-1), 0.5);
-  for (let i = 0; i < 24 && a < 1.45; i++) { const q = shoulderAt(a); if (Math.hypot(0.1, q[1]-mg[1], q[2]-mg[2]) <= 0.555) break; a += 0.05; }
-  const dir = [bx, Math.cos(a), Math.sin(a)], chest = shoulderAt(a), neck = V.add(hip, V.mul(dir, 0.53));
+  for (let i = 0; i < 24 && a < 1.45; i++) { const q = shoulderAt(a); if (Math.hypot(0.1, q[1]-mg[1], q[2]-mg[2]) <= 0.66) break; a += 0.05; }
+  let dir = [bx, Math.cos(a), Math.sin(a)];
+  if (AD > 0.05) { const th_ = s.th || 0, cT = Math.cos(th_), sT = Math.sin(th_), bk = V.norm(V.add(V.mul([0, sT, -cT], 0.8), V.add(V.mul([0, -cT, -sT], 0.5), [-FS * 0.12, 0, 0]))); dir = V.norm(V.lerp(dir, V.norm(V.lerp(V.norm([-FS * 0.85, -0.42, -0.12]), bk, WB)), ADB * 0.9)); }   // arm drag: the body hangs out sideways off the seat, nearly flat
+  const chest = V.add(hip, V.mul(dir, 0.46)), neck = V.add(hip, V.mul(dir, 0.53));
   const P = { hip, neck, chest, dir, arms:[], legs:[] };
   for (const side of [1, -1]) {
     const sh0 = V.add(chest, [side*0.185, 0, 0]);
     let hand = gripPt(side);
-    if (side < 0 && s.onehand > 0.01) hand = V.lerp(hand, V.add(chest, [-0.46, 0.22 + Math.sin(t*9)*0.07, 0.02 + Math.cos(t*9)*0.05]), s.onehand);
-    const arm = ik(sh0, hand, 0.29, 0.285, [side*0.8, -0.5, -0.35]);
+    if (!s.ag) {   // remote riders have no arm physics: fall back to a plain raised / outstretched arm
+      if (side === (FK ? 1 : -1) && s.onehand > 0.01) hand = V.lerp(hand, V.add(chest, [side * 0.5, 0.06 + Math.sin(t*9)*0.02, 0.06]), s.onehand);
+      if ((s.nohands || 0) > 0.01) hand = V.lerp(hand, V.add(chest, [side*0.56, 0.1, 0.05]), s.nohands);
+    }
+    const arm = ik(sh0, hand, 0.36, 0.355, [side*0.8, -0.5, -0.35]);
+    if (s.ag) {   // ragdolled free arms (one hand: the right arm, no hands: both)
+      const w = (side < 0) === !FK ? Math.max(s.onehand || 0, s.nohands || 0) : (s.nohands || 0);
+      if (w > 0.01) {
+        const o = side < 0 ? 0 : 12, E = V.add(sh0, [s.ag[o], s.ag[o+1], s.ag[o+2]]), Hh = V.add(sh0, [s.ag[o+3], s.ag[o+4], s.ag[o+5]]);
+        const dragSide = (side < 0) === !FK;
+        if (!dragSide && AD > 0.05) {   /* no hands, side hang: only the outside arm plants on the road; the other one flops across the chest */
+          const ch = V.add(V.lerp(hip, neck, 0.55), [-side * 0.12, 0, 0.06]); Hh.splice(0, 3, ...V.lerp(Hh, ch, AD * 0.7)); E.splice(0, 3, ...V.lerp(E, V.add(V.lerp(sh0, ch, 0.5), [side * 0.08, -0.06, 0.02]), AD * 0.6));
+        }
+        if (dragSide) {
+          // world height of a bike-space point: the bike rolls about its length and (in a wheelie) pitches about the rear axle
+          const rr = (s.lean || 0) * 0.55 + (s.sway || 0) * 0.4, sr = Math.sin(rr), cr2 = Math.cos(rr), pth = Math.max(0, s.th || 0), cth = Math.cos(pth), sth = Math.sin(pth), R0 = geo.R || 0.35, z0 = -geo.wb / 2;
+          const hOf = P => P[0] * sr + (R0 + (P[1] - R0) * cth) * cr2 + (P[2] - z0) * sth;
+          if (AD > 0.05) {
+            // reach for the road: arm straight along world-down, and the rider crouches lower until the hand touches
+            const un = V.norm([sr, cth * cr2, sth]), dn = V.mul(un, -1);
+            Hh.splice(0, 3, ...V.lerp(Hh, V.add(sh0, V.mul(dn, 0.69)), AD * 0.85)); E.splice(0, 3, ...V.lerp(E, V.add(V.add(sh0, V.mul(dn, 0.34)), [side * 0.05, 0, 0]), AD * 0.85));
+            s.dragDrop = clamp((s.dragDrop || 0) + (hOf(Hh) - 0.03) * 0.2, 0, 0.35);
+            const hh = hOf(Hh); if (hh < 0.045) { const d = 0.045 - hh; Hh[0] += un[0] * d; Hh[1] += un[1] * d; Hh[2] += un[2] * d; }
+            const eh = hOf(E); if (eh < 0.12) { const d = 0.12 - eh; E[0] += un[0] * d; E[1] += un[1] * d; E[2] += un[2] * d; }
+          } else if (s.dragDrop) s.dragDrop = s.dragDrop > 0.01 ? s.dragDrop * 0.85 : 0;
+        }
+        arm.mid = V.lerp(arm.mid, E, w); arm.end = V.lerp(arm.end, Hh, w);
+      }
+    }
     P.arms.push({ s:sh0, e:arm.mid, h:arm.end });
     const h0 = V.add(hip, [side*0.095, -0.02, 0]);
     let foot = [side*(geo.peg[0] + 0.025), geo.peg[1] + 0.085, geo.peg[2] - 0.02];
     if (geo.pedals) { const pp = pedalPos(geo, s, side); foot = [pp[0] + side*0.05, pp[1] + 0.085, pp[2]]; }
+    if (SK === 'criss') foot = [side * (0.15 + 0.35 * SE) * Math.cos(2 * Math.PI * SU), foot[1] + 0.3 * SE, foot[2] - 0.08 * SE];
+    else if (SK === 'cancan') foot = [foot[0] * (1 - SE) + SD * 0.62 * SE, foot[1] + 0.34 * SE, foot[2] - 0.04 * SE];
+    else if (SK === 'nac' && side > 0) foot = [foot[0] * (1 - SE) + 0.12 * SE, foot[1] + (geo.seatY - foot[1] + 0.12) * SE, foot[2] * (1 - SE) + (sit[2] - 0.5) * SE];
+    if (AD > 0.05 && side === (FK ? -1 : 1)) foot = V.lerp(foot, [side * 0.02, geo.seatY + 0.3, geo.wb * 0.14], AD);   // the outside leg hooks up over the frame
+    if (AD > 0.05 && (s.nohands || 0) > 0.5 && side !== (FK ? -1 : 1)) foot = V.lerp(foot, [side * 0.1, geo.seatY + 0.12, geo.wb * 0.02], AD);   /* no hands: the inside leg lies over the seat too */
+    if (SS > 0.01) { const sw = s.swA || 0; foot = V.lerp(foot, side > 0 ? [0.03, geo.seatY + 0.04, sit[2]] : [-0.1, hip[1] - 0.6 * Math.cos(sw), hip[2] + 0.6 * Math.sin(sw) - 0.02], SS); }   /* the other leg dangles and swings */
     if (side > 0 && s.leg > 0.01) foot = V.lerp(foot, [0.52, geo.peg[1] + 0.34, geo.peg[2] + 0.5], s.leg);
     const ins = Math.max(0, side * (ln > 0 ? -1 : 1)) * clamp((Math.abs(ln) - 0.12) / 0.25, 0, 1) * (1 - st * 0.6);
     const leg = ik(h0, foot, 0.43, 0.43, [side*(0.22 + 0.9*ins), 0.3, 1 + 0.5*ins]);
+    const free = SS > 0.5 || (AD > 0.05 && ((s.nohands || 0) > 0.5 || side === (FK ? -1 : 1))) || (side > 0 && s.leg > 0.05);
+    if (!free) { const kx = side * Math.max(Math.abs(leg.mid[0]), 0.17); leg.mid = [kx, leg.mid[1], leg.mid[2]]; }   // knees stay outside the frame, tank and seat, so the legs never sink into the bike
     P.legs.push({ h:h0, k:leg.mid, f:leg.end });
   }
   P.head = V.add(neck, [0, 0.135, 0.025]);
   // look where you are going: into the turn while riding, and a slow glance around when stopped
   const moving = Math.abs(s.v || 0) > 1.2;
-  P.headRoll = -lk * 0.5;
+  P.headRoll = -lk * 0.5 + FS * AD * 0.7 * (1 - WB);
   P.headYaw = moving ? clamp((s.steerVis || 0) * 1.5 + (s.lean || 0) * 0.25, -0.55, 0.55) : Math.sin(t * 0.55) * 0.55 * Math.min(1, Math.abs(Math.sin(t * 0.17)) * 3);
   return P;
 }
@@ -3035,6 +3185,10 @@ function drawBike(dl, bike, M, s, shadow = true) {
 }
 
 function pedDraw(dl, parts, p, shadow) {
+  if (p.down && p.rag) {
+    drawRider(dl, parts, M4.id(), ragPose(p.rag.rg), { top:p.shirt, pants:p.pants, skin:p.skin, shoes:'#1c1c20', topStyle:'tee', gloves:false, legs:'long', helmet:'none', hair:p.hair, hairStyle:p.style, accent:p.shirt }, 0, shadow);
+    return;
+  }
   const M = M4.id(); M4.translate(M, p.x, 0.15, p.z);
   const onRoad = !!p.cross && p.cross.t > 0.08 && p.cross.t < 0.92; if (onRoad) M[13] = 0;
   M4.rotY(M, p.psi); if (p.down) { const air = (p.y || 0) > 0.03, k = Math.min(1, p.downT * 4); M4.rotX(M, air ? -(p.rot || 0) : -1.5 * k); M[13] += 0.14 * k + (p.y || 0); } M4.scale(M, p.scale, p.scale, p.scale);
@@ -3212,6 +3366,7 @@ function defaultBikeLook(b, i = 0) {
     led:b.id === 'strip' ? '#38e8ff' : null, headlight:'#fff3d0' };
 }
 
+const SEAT_KINDS = ['', 'tap', 'criss', 'cancan', 'nac'];
 /* Online riding: rooms, remote riders, chat and group races.
    Built on the page's live "room" feature. Everything that arrives from other people is
    untrusted: it is validated here, drawn as plain text, and never used as code or markup. */
@@ -3309,7 +3464,7 @@ class Net {
       if (sig !== this.sig) { this.sig = sig; Object.assign(patch, st); }
       const tr = g.trick, run = g.run;
       Object.assign(patch, { x:r2(s.x), y:r2(s.y), z:r2(s.z), psi:r3(s.psi), th:r3(s.th), ln:r3(s.lean), sw:r3(s.sway || 0), sp:r3(s.spin || 0), sv:r3(s.steerVis || 0), sf:r3(s.susF), sr:r3(s.susR),
-        v:r2(s.v), cr:s.crashed ? 1 : 0, ct:r2(s.crashT || 0), sa:r2(s.standAmt || 0), sh:r2(s.shift || 0), oh:r2(s.onehand || 0), lg:r2(s.leg || 0), cu:r2(s.crouch || 0),
+        v:r2(s.v), cr:s.crashed ? 1 : 0, ct:r2(s.crashT || 0), sa:r2(s.standAmt || 0), sh:r2(s.shift || 0), oh:r2(s.onehand || 0), lg:r2(s.leg || 0), cu:r2(s.crouch || 0), nh:r2(s.nohands || 0), sk:SEAT_KINDS.indexOf(s.seatK || ''), su:r2(s.seatU || 0), sd:s.seatD < 0 ? -1 : 1, ad:r2(s.armDrag || 0), fk:s.freeK ? 1 : 0,
         tw:tr ? r2(tr.t) : 0, ts:tr ? Math.round(tr.points * tr.mult) : 0, bw:Math.round(g.sess.bw), bs:Math.round(g.sess.bs), br:g.sess.br ? r2(g.sess.br) : 0,
         mk:g.marker ? { x:r2(g.marker.x), z:r2(g.marker.z), n:cleanText(g.marker.n, 24) } : null, mn:g.mode === 'menu' ? 1 : 0, rc:run.type === 'race' && run.mp ? { id:run.mp, rk:Math.round(g.raceRank()) } : null });
       nr.presence(patch).catch(() => { /* dropped frame: the next one carries current state */ });
@@ -3399,7 +3554,7 @@ class Net {
     const id = BIKES.some(b => b.id === q.bk) ? q.bk : 'volt';
     const garage = cleanGarage(q.bc), look = cleanLook(q.lk, NPC_LOOKS[0]);
     const t = { x:fin(q.x, 0, -9000, 9000), y:fin(q.y, 0, -50, 400), z:fin(q.z, 0, -9000, 9000), psi:fin(q.psi, 0, -100, 100), th:fin(q.th, 0, -1.2, 2.2), lean:fin(q.ln, 0, -1, 1), sway:fin(q.sw, 0, -1, 1), spin:fin(q.sp, 0, -60, 60),
-      steerVis:fin(q.sv, 0, -1, 1), susF:fin(q.sf, 0, -0.2, 0.2), susR:fin(q.sr, 0, -0.2, 0.2), v:fin(q.v, 0, -10, 60), crashed:q.cr === 1, crashT:fin(q.ct, 0, 0, 30), standAmt:fin(q.sa, 0, 0, 1), shift:fin(q.sh, 0, -1, 1), onehand:fin(q.oh, 0, 0, 1), leg:fin(q.lg, 0, 0, 1), crouch:fin(q.cu, 0, 0, 1) };
+      steerVis:fin(q.sv, 0, -1, 1), susF:fin(q.sf, 0, -0.2, 0.2), susR:fin(q.sr, 0, -0.2, 0.2), v:fin(q.v, 0, -10, 60), crashed:q.cr === 1, crashT:fin(q.ct, 0, 0, 30), standAmt:fin(q.sa, 0, 0, 1), shift:fin(q.sh, 0, -1, 1), onehand:fin(q.oh, 0, 0, 1), leg:fin(q.lg, 0, 0, 1), crouch:fin(q.cu, 0, 0, 1), nohands:fin(q.nh, 0, 0, 1), seatK:SEAT_KINDS[clamp(fin(q.sk, 0, -1, 4) | 0, 0, 4)] || '', seatU:fin(q.su, 0, 0, 1), seatD:q.sd < 0 ? -1 : 1, armDrag:fin(q.ad, 0, 0, 1), freeK:q.fk ? 1 : 0 };
     const crewRaw = q.cw && typeof q.cw === 'object' ? cleanCrew(q.cw) : null, mkRaw = q.mk && typeof q.mk === 'object' ? { x:fin(q.mk.x, 0, -9000, 9000), z:fin(q.mk.z, 0, -9000, 9000), n:cleanText(q.mk.n, 24) } : null;
     return { crew:crewRaw && crewRaw.n ? crewRaw : null, mk:mkRaw, t, id, garage, look, name:cleanText(q.n, 16) || 'Rider', inMenu:q.mn === 1, tw:fin(q.tw, 0, 0, 3600), ts:Math.round(fin(q.ts, 0, 0, 1e9)), bw:fin(q.bw, 0, 0, 1e6), bs:fin(q.bs, 0, 0, 1e9), br:fin(q.br, 0, 0, 1e5),
       rc:q.rc && typeof q.rc.id === 'string' && /^[a-z0-9]{4,8}$/.test(q.rc.id) ? { id:q.rc.id, rk:fin(q.rc.rk, 0, -1e7, 2e6) } : null };
@@ -3425,7 +3580,8 @@ class Net {
       const tx = t.x + Math.sin(t.psi) * go, tz = t.z + Math.cos(t.psi) * go;
       if (Math.hypot(tx - c.x, tz - c.z) > 30) { c.x = tx; c.z = tz; c.y = t.y; } else { c.x += (tx - c.x) * k; c.z += (tz - c.z) * k; c.y += (t.y - c.y) * k; }
       let dp = t.psi - c.psi; dp = Math.atan2(Math.sin(dp), Math.cos(dp)); c.psi += dp * k;
-      for (const f of ['th','lean','sway','steerVis','susF','susR','v','standAmt','shift','onehand','leg','crouch']) c[f] += (t[f] - c[f]) * k;
+      for (const f of ['th','lean','sway','steerVis','susF','susR','v','standAmt','shift','onehand','leg','crouch','nohands','armDrag']) c[f] += (t[f] - c[f]) * k;
+      c.seatK = t.seatK; c.seatU = t.seatU; c.seatD = t.seatD; c.armX = (t.lean || 0) * 0.45 * Math.max(c.onehand, c.nohands); c.armY = -0.32 * Math.max(c.onehand, c.nohands) - c.armDrag * 0.5; c.armZ = 0;
       c.spin = t.spin; c.crashed = t.crashed; c.crashT = t.crashT; c.wheel += c.v / 0.36 * dt;
     }
     // build at most one bike per frame so joining never stalls the ride
@@ -3878,7 +4034,7 @@ class Game {
 
   /* ---------- input ---------- */
   bindInput() {
-    const used = ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight','KeyQ','KeyE','KeyX','KeyV','KeyC','KeyM','KeyP','KeyR','KeyL','KeyH','KeyG','KeyF','Escape','Enter','Tab'];
+    const used = ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight','KeyQ','KeyE','KeyZ','KeyX','KeyV','KeyC','KeyM','KeyP','KeyR','KeyL','KeyH','KeyG','KeyF','Escape','Enter','Tab'];
     addEventListener('keydown', e => {
       if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.code !== 'Escape') return;
       if (this.mode === 'menu' && e.code !== 'Escape') return;
@@ -3925,7 +4081,7 @@ class Game {
     if (code === 'KeyC') return this.cycleCamera();
     if (code === 'KeyK') return this.photo();
     if (code === 'KeyG') return this.toggleWalk();
-    if (code === 'KeyF') return this.interact();
+    if (code === 'KeyF') { if (this.nearSpot()) return this.interact(); this.seatStandToggle = !this.seatStandToggle; return; }
     if (code === 'KeyP') return this.replay ? this.exitReplay() : this.startReplay();
     if (this.replay) { if (code === 'Space') this.replay.playing = !this.replay.playing; return; }
     if (code === 'KeyV') this.standToggle = !this.standToggle;
@@ -3943,7 +4099,7 @@ class Game {
     const k = this.keys, t = this.touch, has = (...c) => c.some(x => k.has(x));
     const inp = { throttle:has('KeyW') ? 1 : 0, brake:has('KeyS') ? 1 : 0, front:has('KeyX') ? 1 : 0,
       steer:(has('KeyA','ArrowLeft') ? 1 : 0) - (has('KeyD','ArrowRight') ? 1 : 0), lean:(has('ArrowDown') ? 1 : 0) - (has('ArrowUp') ? 1 : 0),
-      hop:has('Space'), onehand:has('KeyQ'), leg:has('KeyE'), stand:this.standToggle, analog:false };
+      hop:has('Space'), onehand:has('KeyQ'), leg:has('KeyE'), nohands:has('KeyZ'), seatstand:!!this.seatStandToggle, stand:this.standToggle, analog:false };
     if (t.throttle > 0) { inp.throttle = Math.max(inp.throttle, t.throttle); inp.analog = true; }
     if (t.brake) inp.brake = 1;
     if (Math.abs(t.steer) > 0.02) { inp.steer = t.steer; inp.analog = true; }
@@ -4030,6 +4186,13 @@ class Game {
       if (e.type === 'hop') this.sound.spring();
       if (e.type === 'bump') this.sound.thud(e.hit * 0.6);
       if (e.type === 'bump') { this.shake = Math.max(this.shake, Math.min(0.35, e.hit * 0.05)); if (e.hit > 3 && !e.rider) { const bx = this.s.x + Math.sin(this.s.psi) * 0.6, bz = this.s.z + Math.cos(this.s.psi) * 0.6; this.dust(bx, bz, Math.min(8, 3 + e.hit)); this.debris(bx, bz, e.what, Math.min(26, 6 + e.hit * 2.5)); } }
+      if (e.type === 'seat') {
+        const L = { tap:['Seat tap', 120], criss:['Criss cross', 260], cancan:['Cancan', 300], nac:['Nac nac', 280] }[e.kind];
+        this.seatChain = this.t - (this.seatT === undefined ? -9 : this.seatT) < 4 ? (this.seatChain || 1) + 0.5 : 1; this.seatT = this.t;
+        const pts = Math.round(L[1] * (e.air ? 1.6 : 1) * this.seatChain * (1 + Math.min(1, Math.abs(this.s.v) / 15) * 0.5));
+        if (this.trick) { this.trick.points += pts; this.combo('seat' + e.kind, L[0], 0.5, 0); } else this.bank(pts, L[0] + (this.seatChain > 1 ? ` ×${this.seatChain.toFixed(1)}` : ''));
+        this.sound.blip(true);
+      }
       if (e.type === 'glass') this.smash(e);
       if (e.type === 'touchdown') {
         this.sound.thud(e.hit);
@@ -4042,7 +4205,15 @@ class Game {
         }
       }
     }
-    if (s.crashed) return;
+    if (s.crashed) { this.seatStandToggle = false; return; }
+    {   // hands-off tricks: held while riding, paid out when you let go (or added to a wheelie combo)
+      for (const [key, on, label, base] of [['nh', s.nohands > 0.85 && Math.abs(s.v) > 4, 'No hands', 70], ['ss', s.seatStand > 0.85 && Math.abs(s.v) > 3, s.th > 0.3 ? 'Seat stand wheelie' : 'Seat stand', s.th > 0.3 ? 220 : 130], ['ad', s.armDrag > 0.6, s.nohands > 0.5 ? 'Double hand drag' : 'Hand drag', s.nohands > 0.5 ? 140 : 90]]) {
+        const hk = '_h' + key;
+        if (on) { this[hk] = (this[hk] || 0) + dt; if (this.trick && this[hk] > 0.8) this.combo(key, label, key === 'ss' ? 0.9 : 0.6, key === 'ss' ? 300 : 200); }
+        else if (this[hk]) { if (this[hk] > 1 && !this.trick) this.bank(Math.round(this[hk] * base * (1 + Math.abs(s.v) / 20)), `${label} ${this[hk].toFixed(1)} s`); this[hk] = 0; }
+      }
+      if (false) { this._dragT = 0.07; const rx = Math.cos(s.psi) * (s.freeK ? -1 : 1), rz = -Math.sin(s.psi) * (s.freeK ? -1 : 1); this.dust(s.x - rx * 0.8 + Math.sin(s.psi) * 0.4, s.z - rz * 0.8 + Math.cos(s.psi) * 0.4, 1.2); }
+    }
     const up = s.th > 0.14 && Math.abs(s.v) > 0.25;
     if (up && !this.trick) this.trick = { t:0, d:0, points:0, mult:1, max:0, cool:{}, stand:s.stand, one:0, leg:0, high:0, slow:0, off:0, start:this.t };
     const tr = this.trick; if (!tr) return;
@@ -4136,7 +4307,7 @@ class Game {
   /* ---------- replay ---------- */
   record() {
     const s = this.s;
-    const f = { t:this.t, b:{ x:s.x, y:s.y, z:s.z, psi:s.psi, th:s.th, lean:s.lean, sway:s.sway, spin:s.spin, steerVis:s.steerVis, susF:s.susF, susR:s.susR, wheel:s.wheel, wheelF:s.wheelF, shift:s.shift, standAmt:s.standAmt, crouch:s.crouch, onehand:s.onehand, leg:s.leg, crashed:s.crashed, crashT:s.crashT, v:s.v, thr:s.thr, skid:s.skid, air:s.air, scrape:s.scrape, crash:s.crash, rider:s.rider ? Object.assign({}, s.rider, { rg:s.rider.rg ? s.rider.rg.slice() : null, rgp:null }) : null, crashMode:s.crashMode, crashTh:s.crashTh },
+    const f = { t:this.t, b:{ x:s.x, y:s.y, z:s.z, psi:s.psi, th:s.th, lean:s.lean, sway:s.sway, spin:s.spin, steerVis:s.steerVis, susF:s.susF, susR:s.susR, wheel:s.wheel, wheelF:s.wheelF, shift:s.shift, standAmt:s.standAmt, crouch:s.crouch, onehand:s.onehand, leg:s.leg, nohands:s.nohands, seatK:s.seatK, seatU:s.seatU, seatD:s.seatD, armX:s.armX, armY:s.armY, armZ:s.armZ, armDrag:s.armDrag, freeK:s.freeK, ag:s.ag ? s.ag.slice() : null, crashed:s.crashed, crashT:s.crashT, v:s.v, thr:s.thr, skid:s.skid, air:s.air, scrape:s.scrape, crash:s.crash, rider:s.rider ? Object.assign({}, s.rider, { rg:s.rider.rg ? s.rider.rg.slice() : null, rgp:null }) : null, crashMode:s.crashMode, crashTh:s.crashTh },
       cars:this.traffic.cars.map(c => [c.x, c.z, c.psi, c.wheel, c.brake ? 1 : 0, c.signal, c.hyd, c.th, c.lean, c.type, c.color]),
       crew:this.crew.members.concat(this.racers).map(m => ({ x:m.x, y:m.y, z:m.z, psi:m.psi, th:m.th, lean:m.lean, wheel:m.wheel, style:m.style })) };
     this.replayBuf.push(f); if (this.replayBuf.length > 30 * 45) this.replayBuf.shift();
@@ -4251,7 +4422,7 @@ class Game {
     const inp = this.mode === 'ride' && this.cam.mode !== 'free' && !(this.run.countdown > 0.6) ? this.readInput() : { brake:this.mode === 'menu' || this.cam.mode === 'free' ? 0.4 : 0, stand:this.standToggle };
     if (this.cam.mode === 'free' && this.mode === 'ride') { const g = navigator.getGamepads && navigator.getGamepads()[0]; if (g) this.readInput(); return; }
     this.env2.wet = this.envNow.wet;
-    if (this.walking) { inp.lean = 0; inp.hop = false; inp.stand = false; inp.front = 0; inp.onehand = false; inp.leg = false; inp.throttle = (inp.throttle || 0) * 0.5; if (this.s.crashed || this.mode !== 'ride') this.walking = false; }
+    if (this.walking) { inp.lean = 0; inp.hop = false; inp.stand = false; inp.front = 0; inp.onehand = false; inp.leg = false; inp.nohands = false; inp.throttle = (inp.throttle || 0) * 0.5; if (this.s.crashed || this.mode !== 'ride') this.walking = false; }
     this.s.invuln = !!this.spec.noCrash;
     const ev = this.mode === 'menu' ? [] : stepBike(this.s, inp, this.spec, this.save.settings.assist, this.env2, dt);
     const s = this.s;
@@ -4569,6 +4740,7 @@ function pushStreak(fx, p, d, w, eye, c, a) {
 }
 
 const UPDATE_LOG = [
+  ['Update 6', ['Seat stand now pays well: bigger points the longer you hold it, and more again in a wheelie or in a combo','Seat stand (F): stand with one foot on the seat while the other leg dangles and swings slowly with the bike. Hand drag now makes a scraping sound','Controls card on first load. Hand drag no longer throws dust or skid flakes, and your body stays clear of the bike while dragging','Hand drag (one hand, Q) and Double hand drag (no hands, Z): only in a high wheelie around the 11 o\'clock position, going straight. You drop back off the rear and the free arm touches the road. With one hand the other hand stays on the bar. Turning cancels it','Free arms have no collision with the rider or bike, so they can swing through to touch the road at any angle', 'Pedestrians are ragdolls now: they fly, tumble and slide on the ground, bounce off walls, and get knocked by cars and your bike','One hander now has a floppy ragdoll arm that swings with bumps and turns', 'Arm drag: lean hard toward the free arm (right) while one-handing to drag it on the road', 'No hands (Z): both arms out, steering halved', 'Hands-off tricks score on release or add to wheelie combos']],
   ['Update 5', ['Bikes are listed cheapest to most expensive', 'Trailpedal E1: a pedal-assist e-bike with turning cranks, pedals and legs', 'Update log in Settings', 'Softer cornering look: the bike leans less and the rider carries the turn (handling unchanged)', 'Road rage is more common but only starts when you hit a driver', 'Cars sometimes skid across the road at you: near misses and hits', 'Online riders and cars can collide; everyone shares the same time of day and traffic', 'Code: free 10k']],
   ['Update 4', ['Ragdoll rider falls, backward and forward bike crashes, camera follows the rider', 'Turning animation, chain animation, rounder wheels', 'Reworked landings that read the slope under the wheels', 'Sliding and drifting, Wheelie height and sensitivity settings, wheelie circles and distance combos']],
   ['Update 3', ['10 new bikes: e-dirt, enduro, motard, fat-tire and custom', 'Shops and store interiors, chargers, benches and a workbench', 'Emergency vehicles, pedestrians who stand around, cars that yield to sirens', 'Visual bike damage with free repair, and a 3D Underground Garage', 'Online rooms without accounts: 5 recommended, up to 10']],
@@ -4733,13 +4905,28 @@ class UI {
     }
     if (this.tab === 'controls') {
       const w = el('div', 'tablewrap'), t = el('table'); const head = el('tr'); ['Action','Keyboard','Controller'].forEach(h => head.appendChild(el('th', null, h))); t.appendChild(head);
-      [['Throttle (speed only)','W','Right trigger'],['Wheelie: lift the front','↓','Left stick down'],['Bring the front down','↑','Left stick up'],['Rear brake','S','Left trigger'],['Front brake','X','B'],['Steer','A D or ← →','Left stick'],['Bunny hop (hold, release)','Space','A'],['Spin in the air','A D','Left stick'],['Stand / sit','V','Y'],['One hand','Q','X'],['Leg out','E','Left bumper'],['Camera','C','Right bumper'],['Map','M','Select'],['Replay','P','On screen'],['Reset bike','R','D-pad up'],['Headlight / horn','L / H',''],['Chat and players','Enter','On screen'],['Menu','Esc','Start']].forEach(rw => { const tr = el('tr'); rw.forEach(v => tr.appendChild(el('td', null, v))); t.appendChild(tr); });
+      [['Throttle (speed only)','W','Right trigger'],['Wheelie: lift the front','↓','Left stick down'],['Bring the front down','↑','Left stick up'],['Rear brake','S','Left trigger'],['Front brake','X','B'],['Steer','A D or ← →','Left stick'],['Bunny hop (hold, release)','Space','A'],['Spin in the air','A D','Left stick'],['Stand / sit','V','Y'],['One hand (free arm flops; in a high wheelie it hand drags)','Q','X'],['No hands (hold; double hand drag in a high wheelie)','Z','—'],['Seat stand: one foot on the seat, the other leg swings (F, when not at a pad or shop)','F','—'],['Leg out','E','Left bumper'],['Camera','C','Right bumper'],['Map','M','Select'],['Replay','P','On screen'],['Reset bike','R','D-pad up'],['Headlight / horn','L / H',''],['Chat and players','Enter','On screen'],['Menu','Esc','Start']].forEach(rw => { const tr = el('tr'); rw.forEach(v => tr.appendChild(el('td', null, v))); t.appendChild(tr); });
       w.appendChild(t); body.appendChild(w);
       body.appendChild(el('p', 'note', 'Stoppie: hold ↑ and squeeze the front brake while rolling. Charge the battery by stopping on a green pad at a gas station. On touch screens, drag the view to look around.'));
     }
     if (this.tab === 'online') this.renderOnline(body);
     if (this.tab === 'events') { const hd = el('div', 'phcard'); hd.append(el('b', null, `Level ${g.prog.level} · $${g.prog.cash.toLocaleString('en-US')}`), el('span', null, 'Daily and weekly challenges earn XP and cash for new bikes.')); body.appendChild(hd); g.ui.phone.app_events(body); body.classList.add('phonelike'); } else if (this.tab === 'crew') { g.ui.phone.app_crew(body); body.classList.add('phonelike'); } else body.classList.remove('phonelike');
     body.scrollTop = this.lastTab === this.tab ? scroll : 0; this.lastTab = this.tab;
+  }
+  /* a one-time controls card the first time the game loads */
+  firstHelp(game) {
+    if (window.__manual || navigator.webdriver || game.save.seenControls) return;
+    const wrap = el('div'); wrap.style.cssText = 'position:fixed;inset:0;z-index:60;background:rgba(8,10,16,.72);display:flex;align-items:center;justify-content:center;padding:16px';
+    const card = el('div'); card.style.cssText = 'background:#14181f;color:#eef1f6;border-radius:14px;padding:18px 20px;max-width:560px;width:100%;max-height:88vh;overflow:auto;font:14px/1.45 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.5)';
+    card.appendChild(el('h2', null, 'Controls')); card.firstChild.style.cssText = 'margin:0 0 8px;font-size:20px';
+    const t = el('table'); t.style.cssText = 'width:100%;border-collapse:collapse';
+    [['Throttle','W'],['Rear brake / front brake','S / X'],['Steer','A D or ← →'],['Wheelie: lift / lower the front','↓ / ↑'],['Bunny hop (hold, release)','Space'],['Stand / sit','V'],['One hand (hand drag in a high wheelie)','Q'],['No hands (double hand drag in a high wheelie)','Z'],['Seat stand (one foot on the seat)','F'],['Leg out','E'],['Camera / Map / Reset','C / M / R'],['Headlight / horn','L / H'],['Menu and all controls','Esc']].forEach(([a, k]) => { const tr = el('tr'); const td1 = el('td', null, a), td2 = el('td', null, k); td1.style.cssText = 'padding:5px 0;border-bottom:1px solid #262c37'; td2.style.cssText = 'padding:5px 0 5px 12px;border-bottom:1px solid #262c37;text-align:right;font-weight:700;white-space:nowrap'; tr.append(td1, td2); t.appendChild(tr); });
+    card.appendChild(t);
+    const p = el('p', null, 'You can find this list again in the menu under Controls. On touch screens, use the on-screen buttons and drag to look around.'); p.style.cssText = 'margin:10px 0;color:#9aa4b5;font-size:13px'; card.appendChild(p);
+    const b = el('button', null, 'Got it, let me ride'); b.style.cssText = 'width:100%;padding:11px;border:0;border-radius:10px;background:#ff7a1a;color:#fff;font:700 15px system-ui,sans-serif;cursor:pointer';
+    const close = () => { wrap.remove(); window.removeEventListener('keydown', onKey, true); game.save.seenControls = true; game.persist(); };
+    const onKey = e => { if (e.code === 'Enter' || e.code === 'Space' || e.code === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+    b.onclick = close; card.appendChild(b); wrap.appendChild(card); document.body.appendChild(wrap); window.addEventListener('keydown', onKey, true); b.focus();
   }
   modeChanged(type) { this.mode = type; $('result').hidden = true; $('modebox').hidden = type === 'free' || type === 'cruise'; if (type === 'cruise') this.toast('Your crew is right behind you'); }
   result(title, line, sub) { $('resTitle').textContent = title; $('resLine').textContent = line; $('resSub').textContent = sub; $('result').hidden = false; }
@@ -4922,8 +5109,8 @@ async function boot() {
     }
   } catch (e) { fail(e); return; }
   show(1, 'Ready');
-  ui.g = game; ui.attach(game); window.__game = game; window.__ui = ui; window.__bikes = BIKES; window.__spawns = SPAWNS; window.cleanGarage = cleanGarage; window.__courses = COURSES;
-  $('loading').hidden = true;
+  ui.g = game; ui.attach(game); window.__game = game; window.__ui = ui; window.__bikes = BIKES; window.__spawns = SPAWNS; window.cleanGarage = cleanGarage; window.__courses = COURSES; window.__ped = { makePedRag, ragVsBox };
+  $('loading').hidden = true; ui.firstHelp(game);
   let last = performance.now();
   const loop = now => { const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000)); last = now; if (!window.__manual) game.frame(dt); requestAnimationFrame(loop); };
   requestAnimationFrame(loop);
