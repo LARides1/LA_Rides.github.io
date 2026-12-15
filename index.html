@@ -210,6 +210,16 @@ body.touching #pop{right:auto;left:calc(16px + env(safe-area-inset-left,0px));bo
 .onl .acts{display:flex;gap:8px;flex-wrap:wrap}
 @media (max-height:480px){ #chatlog{top:70px} .onl .chatlog{height:90px} }
 @media (prefers-reduced-motion:reduce){ #pop,#toast{transition:none} }
+#wanted{position:absolute;top:64px;left:50%;transform:translateX(-50%);padding:6px 18px;border-radius:4px;font:800 20px var(--disp);letter-spacing:.14em;color:#fff;text-align:center;pointer-events:none;z-index:20;animation:wantedFlash .5s steps(1) infinite;box-shadow:0 0 18px rgba(255,255,255,.25)}
+#wanted small{display:block;font:600 12px var(--disp);letter-spacing:.1em;opacity:.9}
+@keyframes wantedFlash{0%{background:#c4151c}50%{background:#1b46c7}}
+#busted{position:fixed;inset:0;z-index:55;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;transition:opacity 1.1s ease;pointer-events:none;background:radial-gradient(ellipse at center,rgba(0,0,0,.15) 20%,rgba(30,0,0,.78) 100%);-webkit-backdrop-filter:grayscale(1) contrast(1.15) brightness(.7);backdrop-filter:grayscale(1) contrast(1.15) brightness(.7)}
+#busted.on{opacity:1}
+#busted .bzt{font:900 clamp(44px,13vw,168px)/1 Impact,"Arial Black","Barlow Condensed",sans-serif;letter-spacing:.05em;color:#c5101a;text-shadow:0 5px 0 #000,0 0 40px rgba(0,0,0,.7);transform:scale(1.18);transition:transform 4s ease-out}
+#busted.on .bzt{transform:scale(1)}
+#busted .bzs{margin-top:10px;font:700 clamp(14px,2.4vw,24px) var(--disp);letter-spacing:.2em;text-transform:uppercase;color:#e8e8e8;text-shadow:0 2px 0 #000}
+@media (prefers-reduced-motion:reduce){#wanted{animation:none;background:#c4151c}#busted,#busted .bzt{transition:none}}
+
 #spotHint{position:fixed;left:50%;bottom:132px;transform:translateX(-50%);z-index:12;background:rgba(14,16,21,.88);color:#ffd27a;border:1px solid rgba(255,177,43,.55);border-radius:10px;padding:8px 14px;font:600 15px 'Barlow',system-ui,sans-serif;letter-spacing:.02em;cursor:pointer;max-width:86vw;text-align:center}
 </style>
 
@@ -228,6 +238,7 @@ body.touching #pop{right:auto;left:calc(16px + env(safe-area-inset-left,0px));bo
   <div id="modebox" hidden><span id="mbA"></span><span id="mbB"></span><span id="mbC"></span></div>
   <div id="spotHint" hidden></div>
   <div id="toast" role="status"></div>
+  <div id="wanted" hidden><span>POLICE PURSUIT</span><small>lose them or get busted</small></div>
   <div id="pop" aria-live="polite"><span id="popLabel"></span><span id="popValue"></span></div>
   <div id="trick" hidden><span id="tTime"></span><span id="tDist"></span><span id="tScore"></span><span id="tMult"></span></div>
   <div id="cluster"><div id="gaugeBox"><canvas id="gauge" width="238" height="182" aria-label="Wheelie angle gauge"></canvas></div><div id="speedBox"><div id="speed">0</div><div id="unit">mph</div><div id="battTrack"><div id="batt"></div></div><div id="battPct"></div></div></div>
@@ -265,6 +276,7 @@ body.touching #pop{right:auto;left:calc(16px + env(safe-area-inset-left,0px));bo
 
 <div id="result" hidden><h3 id="resTitle"></h3><div id="resLine"></div><div id="resSub"></div><div class="btns"><button class="chip" id="resAgain">Go again</button><button class="chip on" id="resClose">Free ride</button></div></div>
 
+<div id="busted" hidden aria-live="assertive"><div class="bzt">IMPOUNDED</div><div class="bzs" id="bustedSub"></div></div>
 <div id="loading"><h1>LA RIDES</h1><p id="loadText">Starting…</p><div id="loadBar"><div id="loadFill"></div></div><div id="loadPct">0%</div></div>
 
 <script>
@@ -1905,7 +1917,7 @@ class World {
     const n = [[0,1],[1,0],[0,-1],[-1,0]][face], ang = Math.atan2(n[0], n[1]);
     const px = n[0] > 0 ? x1 : n[0] < 0 ? x0 : cx, pz = n[1] > 0 ? z1 : n[1] < 0 ? z0 : cz;
     const sw = Math.min(w - 1.5, 8);
-    if (signIdx != null) this.sign(px + n[0]*0.12, 3.75, pz + n[1]*0.12, sw, sw/4, ang, this.uv.store[signIdx % this.uv.store.length]);
+    if (signIdx != null) this.sign(px + n[0]*0.12, 3.75, pz + n[1]*0.12, sw, sw/4, ang, this.uv.store[(k => k === 10 ? 9 : k)(signIdx % this.uv.store.length)]);
     if (w >= 8 && this.rand() < 0.3) this.vitrine(px, pz, n, ang, Math.min(w - 3, 7));
     if (awning) { const m = this.B(px, pz); m.style(awning, K.STUCCO); m.push(px, 0, pz, ang); m.quad([-w/2+0.6, 2.95, 0.02], [w/2-0.6, 2.95, 0.02], [w/2-0.6, 2.55, 1.2], [-w/2+0.6, 2.55, 1.2], V.norm([0,1.2,0.4])); m.pop(); }
   }
@@ -1985,7 +1997,7 @@ class World {
     let cell = 0;
     const next = () => { const x = (cell%4)*512, y = 768 + Math.floor(cell/4)*128; cell++; return [x, y, [(x+3)/2048, (y+3)/2048, (x+509)/2048, (y+125)/2048]]; };
     [...XN, ...ZN].forEach(n => { const [x, y, uv] = next(); g.fillStyle = '#12509c'; g.fillRect(x, y, 512, 128); g.strokeStyle = '#fff'; g.lineWidth = 5; g.strokeRect(x+9, y+9, 494, 110); g.fillStyle = '#fff'; fit(n.toUpperCase(), x+256, y+68, 460, 82, 700); this.uv.street.push(uv); });
-    const stores = [['SUNSET LIQUOR','#8e1c1c','#ffe27a'],['EL SOL MARKET','#f1b22b','#2a1608'],['VINYL & VINTAGE','#222244','#7ff0ff'],['MELROSE KICKS','#111','#fff'],['DONUTS 24HR','#ff6fa8','#3a0620'],['LAUNDRY','#2c78c4','#fff'],['BOBA HOUSE','#3d8a5f','#fff4dc'],['PAWN & LOAN','#f4d000','#161616'],['BARBER SHOP','#f4f1ea','#b3212b'],['TACOS & BURRITOS','#d9541f','#fff'],['SURF CO.','#0d7f93','#fff6d5'],['E-BIKE GARAGE','#161a20','#c6f227'],['PHARMACY','#fff','#0c7a43'],['RECORDS','#5a1d6e','#ffcf4a'],['THE PALM THEATRE','#12070a','#ffcc55'],['COMMUNITY MISSION','#2e4a62','#f2f2f2'],['NOODLE BAR','#a3121f','#fff'],['GALLERY 7','#e9e6df','#1d1d1d'],['AUTO BODY','#25303b','#ff8a2a'],['FLOWERS','#e8f0d8','#35612c'],['CHARGE STATION','#0f5a35','#fff'],['HOTEL ALTA','#1b1130','#ff5f8f']];
+    const stores = [['SUNSET LIQUOR','#8e1c1c','#ffe27a'],['EL SOL MARKET','#f1b22b','#2a1608'],['VINYL & VINTAGE','#222244','#7ff0ff'],['MELROSE KICKS','#111','#fff'],['DONUTS 24HR','#ff6fa8','#3a0620'],['LAUNDRY','#2c78c4','#fff'],['BOBA HOUSE','#3d8a5f','#fff4dc'],['PAWN & LOAN','#f4d000','#161616'],['BARBER SHOP','#f4f1ea','#b3212b'],['TACOS & BURRITOS','#d9541f','#fff'],['LAPD  VENICE STATION','#0c1f4a','#ffffff'],['E-BIKE GARAGE','#161a20','#c6f227'],['PHARMACY','#fff','#0c7a43'],['RECORDS','#5a1d6e','#ffcf4a'],['THE PALM THEATRE','#12070a','#ffcc55'],['COMMUNITY MISSION','#2e4a62','#f2f2f2'],['NOODLE BAR','#a3121f','#fff'],['GALLERY 7','#e9e6df','#1d1d1d'],['AUTO BODY','#25303b','#ff8a2a'],['FLOWERS','#e8f0d8','#35612c'],['CHARGE STATION','#0f5a35','#fff'],['HOTEL ALTA','#1b1130','#ff5f8f']];
     stores.forEach(s => { const [x, y, uv] = next(); g.fillStyle = s[1]; g.fillRect(x, y, 512, 128); g.fillStyle = s[2]; fit(s[0], x+256, y+68, 470, 84, 800); this.uv.store.push(uv); });
     this.atlas = cv; this.plateCache = new Map(); this.plateN = 0; this.atlasDirty = false; return cv;
   }
@@ -2117,6 +2129,7 @@ class World {
     for (const [x, z] of [[906, 204], [934, 204], [956, 211]]) { const bm = this.B(x, z); bm.style('#7a5233', K.PLAIN).box(x, 0.45, z, 2.4, 0.1, 0.6).box(x, 0.8, z + 0.3, 2.4, 0.5, 0.08); bm.style('#2a2d33', K.PLAIN).box(x - 1, 0.22, z, 0.1, 0.44, 0.5).box(x + 1, 0.22, z, 0.1, 0.44, 0.5); this.box(x - 1.2, z - 0.3, x + 1.2, z + 0.4, 0.5, 'a bench'); this.spots.push({ x, z:z - 1.2, r:2.6, kind:'bench', label:'Bench: sit and rest' }); }
     // neighbourhood shops on free lots (found by scanning the finished map); each is a small enterable store
     const LOTS = [[-844.6, -124, 'clothes', 5, 'Santa Monica'], [-462.6, -418, 'clothes', 5, 'Beverly Hills'], [-118, -544.6, 'store', 6, 'Sunset'], [245.4, -642, 'store', 3, 'Hollywood'], [-108, -350.6, 'clothes', 5, 'Melrose'], [610.6, -160, 'store', 6, 'Downtown'], [840.6, 26, 'store', 3, 'Skid Row'], [66, 883.4, 'bike', 4, 'Long Beach'], [174, 607.4, 'store', 6, 'Compton']];
+    this.later(-831, 79, 4200, () => { this.enterable(-841.6, 72, -821.6, 86, -833, -827, '#2a4f8f', this.uv.store[10], 'police'); });
     LOTS.forEach(([lx, lz, kind, board, where], i) => this.later(lx + 13, lz + 9, 4100 + i, () => {
       this.enterable(lx + 3, lz + 2, lx + 23, lz + 16, lx + 11, lx + 17, ['#6f8fb0', '#d27aa8', '#e0c36a'][i % 3], board, kind);
       const sx = lx + 14, sz = lz + 13;
@@ -2144,11 +2157,17 @@ class World {
     } else if (kind === 'store') {
       for (const z of [z0 + 8, z0 + 13]) { m.style('#cfd4da', K.PLAIN).box(cx - 2, 0.9, z, 9, 1.8, 0.7); m.style('#e0553b', K.PLAIN).box(cx - 2, 1.2, z - 0.36, 8.6, 0.12, 0.05).box(cx - 2, 0.7, z - 0.36, 8.6, 0.12, 0.05); this.box(cx - 6.6, z - 0.4, cx + 2.6, z + 0.4, 1.8, 'a shelf'); }
       m.style('#2d6fd6', K.PLAIN).box(x1 - 1.6, 1.0, z0 + 7, 1.4, 2.0, 0.9); m.style('#f4f4f4', 0, { glow:80, night:200 }).box(x1 - 1.6, 1.2, z0 + 6.52, 1.0, 1.0, 0.05); this.box(x1 - 2.3, z0 + 6.5, x1 - 0.9, z0 + 7.5, 2.0, 'a vending machine');
+    } else if (kind === 'police') {
+      m.style('#2a4f8f', K.PLAIN).box(cx, 0.55, z0 + 6, 9, 1.1, 0.8); this.box(cx - 4.5, z0 + 5.6, cx + 4.5, z0 + 6.4, 1.1, 'the front desk');
+      m.style('#9aa0a8', K.PLAIN); for (let x = x1 - 9; x < x1 - 1; x += 0.8) m.box(x, 1.4, z1 - 5, 0.08, 2.8, 0.08);
+      m.box(x1 - 5, 2.8, z1 - 5, 8, 0.08, 0.08); m.style('#d98b2b', K.PLAIN).box(x1 - 7.5, 0.4, z1 - 2.5, 3, 0.4, 1.2);
+      this.sign(cx, 4.6, z0 - 0.3, 12, 2.2, Math.PI, board, 150);
+      m.style('#ff2a2a', 0, { glow:120, night:230 }).box(cx - 1.2, H + 0.7, cz, 1.6, 0.35, 0.7); m.style('#2a6bff', 0, { glow:120, night:230 }).box(cx + 1.2, H + 0.7, cz, 1.6, 0.35, 0.7);
     } else {
       m.style('#d98b2b', K.PLAIN).box(x0 + 3, 0.5, cz - 2, 3.4, 0.2, 1.2).box(x0 + 3, 0.25, cz - 2, 3.0, 0.3, 0.9); this.box(x0 + 1.3, cz - 2.6, x0 + 4.7, cz - 1.4, 0.9, 'a workbench');
       m.style('#222428', K.PLAIN); for (const [x, z] of [[x1 - 3, z0 + 6], [x1 - 3, z0 + 8], [x1 - 3, z0 + 10]]) { m.box(x, 0.35, z, 1.2, 0.5, 1.2); this.box(x - 0.6, z - 0.6, x + 0.6, z + 0.6, 0.6, 'a tire stack'); }
     }
-    this.sign(cx, 4.6, z0 - 0.2, Math.min(12, x1 - x0 - 2), 2.2, 0, this.uv.board[board], 150);
+    this.sign(cx, 4.6, z0 - 0.2, Math.min(12, x1 - x0 - 2), 2.2, 0, typeof board === 'number' ? this.uv.board[board] : board, 150);
   }
   /* an underground parking garage: ramp down from the street into a roofed floor 3.4 m below */
   garage() {
@@ -2331,7 +2350,7 @@ class World {
           const col = pal[r()*pal.length|0], glassy = tall && h > 38;
           this.building(bx0 + 0.15, bz0 + 0.15, bx1 - 0.15, bz1 - 0.15, h, col, { tall:glassy, plain:dist === 'Melrose' });
           if (glassy && r() > 0.45) { const ins = 4; this.building(bx0+ins, bz0+ins, bx1-ins, bz1-ins, h + 8 + r()*30, col, { tall:true, noCol:true }); }
-          if (!tall || h < 38) this.storefront(bx0, bz0, bx1, bz1, face, r() < 0.82 ? (dist === 'Skid Row' && r() < 0.15 ? 15 : r()*this.uv.store.length|0) : null, r() < 0.45 ? ['#a83232','#1f6f5c','#243b6b','#d98a1f','#333'][r()*5|0] : null);
+          if (!tall || h < 38) this.storefront(bx0, bz0, bx1, bz1, face, r() < 0.82 ? (dist === 'Skid Row' && r() < 0.15 ? 15 : ((k => k === 10 ? 9 : k)(r()*this.uv.store.length|0))) : null, r() < 0.45 ? ['#a83232','#1f6f5c','#243b6b','#d98a1f','#333'][r()*5|0] : null);
           if (dist === 'Melrose' || (dist === 'Skid Row' && r() < 0.5)) this.mural(bx0, bz0, bx1, bz1, face, h);
         }
         s += w;
@@ -2602,7 +2621,7 @@ class Traffic {
   }
   makeCar(rider) {
     const types = ['sedan','sedan','sedan','suv','suv','suv','sport','sport','lowrider','lowrider','pickup','hatch','hatch','taxi','bus'];
-    let type = rider ? 'rider' : types[this.rand()*types.length|0]; if (!rider && this.rand() < 0.05) type = this.rand() < 0.65 ? 'police' : 'ambulance';
+    let type = rider ? 'rider' : types[this.rand()*types.length|0]; if (!rider && this.rand() < 0.08) type = this.rand() < 0.8 ? 'police' : 'ambulance';
     const L = rider ? 1.8 : CAR_DIMS[type][0], W = rider ? 0.7 : CAR_DIMS[type][1];
     const color = type === 'police' || type === 'ambulance' ? '#f2f3f5' : type === 'lowrider' ? ['#7b1030','#1a3f8f','#0f6e5b','#5b1a86','#c47d0e'][this.rand()*5|0] : CAR_PAINTS[this.rand()*CAR_PAINTS.length|0];
     return { type, rider, L, W, color, x:0, z:0, psi:0, v:0, off:5.2, lane:1, stuck:0, ghost:0, honkT:0, wait:0, bz:null, brake:false, signal:0, th:0, thT:0, hyd:0, wheel:0, lean:0, seed:this.rand() };
@@ -2644,6 +2663,7 @@ class Traffic {
       }
       if (best) best.slide = { t:0, dur:2.2, hit:this.rand() < 0.4, dir:this.rand() < 0.5 ? -1 : 1, yaw:0, tgt:pl };
     } else if (this.slideT <= 0) this.slideT = 3;
+    if (!this.frozen) this.detectCops(dt, player);
     if (!this.frozen) {
       const foci = [focus, ...this.extra];
       for (const c of this.cars) { if (c.fi === undefined) c.fi = this.fiCount++; this.updateCar(c, dt, foci[c.fi % foci.length], player); }
@@ -2672,8 +2692,44 @@ class Traffic {
   /* provoke a driver into chasing the player (at most two at once) */
   enrage(c) {
     if (c.rider || c.rage > 0 || c.fall) return;
+    if (c.type === 'police') { c.chase = 14; c.lostT = 0; return; }
     if (this.cars.filter(o => o.rage > 0).length >= 2) return;
     c.rage = 30; c.honkT = 0; this.events.push({ type:'rager', x:c.x, z:c.z });
+  }
+  /* police see a rider speeding (within 30 m) or wheelieing (within 10 m) and give chase; others nearby join in */
+  detectCops(dt, player) {
+    this.chasers = 0;
+    for (const c of this.cars) {
+      if (c.type !== 'police' || c.fall || c.hold > 0) continue;
+      if (c.chase > 0) { this.chasers++; continue; }
+      if (!player || player.crashed || c.rage > 0 || this.cars.filter(o => o.chase > 0).length >= 3) continue;
+      const d = Math.hypot(player.x - c.x, player.z - c.z), sp = Math.abs(player.v || 0);
+      const sees = (sp > 20 && d < 30) || ((player.th || 0) > 0.25 && d < 10 && sp > 2);
+      if (sees) { c.chase = 14; c.lostT = 0; this.events.push({ type:'copsee', x:c.x, z:c.z, why:sp > 20 ? 'speeding' : 'wheelie' }); this.chasers++; }
+    }
+    if (this.chasers) for (const c of this.cars) {   // a patrol car close to a chase joins it
+      if (c.type !== 'police' || c.chase > 0 || c.fall || c.hold > 0 || !player || player.crashed) continue;
+      if (this.cars.filter(o => o.chase > 0).length >= 3) break;
+      if (Math.hypot(player.x - c.x, player.z - c.z) < 55) { c.chase = 14; c.lostT = 0; this.chasers++; }
+    }
+  }
+  clearChase() { for (const c of this.cars) { c.chase = 0; c.hold = 0; } this.chasers = 0; }
+  chaseDrive(c, dt, focus, player) {
+    const dist = player ? Math.hypot(player.x - c.x, player.z - c.z) : 999, gone = !player || player.x > 905 || player.z < -855;
+    if (!gone && dist < 110) { c.chase = 14; c.lostT = 0; } else c.lostT = (c.lostT || 0) + dt;
+    if (gone || c.lostT > 7 || dist > 260) { c.chase = 0; this.place(c, focus, 170, 360); return; }
+    const pv = Math.max(0, player.v || 0), lx = player.x + Math.sin(player.psi) * pv * 0.6, lz = player.z + Math.cos(player.psi) * pv * 0.6;
+    const dx = lx - c.x, dz = lz - c.z, d = Math.hypot(dx, dz);
+    let da = Math.atan2(dx, dz) - c.psi; da = Math.atan2(Math.sin(da), Math.cos(da));
+    c.psi += clamp(da, -(0.4 + 1.9 * Math.min(1, c.v / 6)) * dt, (0.4 + 1.9 * Math.min(1, c.v / 6)) * dt);
+    const want = d < 9 ? Math.max(4, pv + 2) : Math.min(31, 13 + d * 0.5 + pv * 0.85);
+    c.v += clamp(want - c.v, -11 * dt, 8 * dt);
+    const step = c.v * dt, nx = c.x + Math.sin(c.psi) * step, nz = c.z + Math.cos(c.psi) * step, h = this.w.collide(nx, nz, c.W / 2 + 0.25, 0);
+    if (h && !h.glass) { c.x = nx + h.nx * (h.depth + 0.02); c.z = nz + h.nz * (h.depth + 0.02); c.v *= 0.9; c.psi += (da >= 0 ? 1 : -1) * 1.0 * dt; } else { c.x = nx; c.z = nz; }
+    c.brake = false; c.signal = 0; c.wheel += step / 0.36;
+  }
+  holdCar(c, dt) {   // after an arrest: stop where it is
+    c.hold -= dt; c.v = Math.max(0, c.v - (c.holdDec || 16) * dt); const step = c.v * dt; c.x += Math.sin(c.psi) * step; c.z += Math.cos(c.psi) * step; c.brake = true; c.wheel += step / 0.36;
   }
   rageDrive(c, dt, focus, player) {
     c.rage -= dt;
@@ -2700,6 +2756,8 @@ class Traffic {
       if (c.fall.t > 8) { c.fall = null; c.fallS = null; this.place(c, focus, 170, 360); }
       return;
     }
+    if (c.hold > 0) { this.holdCar(c, dt); return; }
+    if (c.chase > 0) { this.chaseDrive(c, dt, focus, player); return; }
     if (c.rage > 0) { this.rageDrive(c, dt, focus, player); return; }
     const fx = Math.sin(c.psi), fz = Math.cos(c.psi);
     const downtown = c.x > 400 && c.z > -390 && c.z < 180;
@@ -3128,6 +3186,34 @@ function drawRider(dl, parts, M, P, look, headPitch = 0, shadow = true, fp = fal
 }
 
 /* ragdoll points -> a world-space rider pose, drawn with an identity matrix */
+/* a standing figure as the 15 ragdoll points, so ragPose/drawRider can draw it (used for the arrest scene) */
+function standRg(x, y, z, yaw, o) {
+  const f = [Math.sin(yaw), Math.cos(yaw)], l = [Math.cos(yaw), -Math.sin(yaw)], y0 = y + 0.9, rg = new Float32Array(45);
+  const bow = o.bow || 0, reach = o.reach || 0, back = o.back || 0, sw = o.walk == null ? 0 : Math.sin(o.walk), sw2 = o.walk == null ? 0 : Math.sin(o.walk + Math.PI);
+  const P = [];
+  const at = (lf, up, fw) => { P.push([x + l[0] * lf + f[0] * fw + (o.wob || 0), y0 + up, z + l[1] * lf + f[1] * fw]); };
+  at(0, 0.7 - 0.1 * bow, 0.1 * bow + 0.02); at(0, 0.53 - 0.03 * bow, 0.06 * bow); at(0, 0, 0);
+  at(0.185, 0.47 - 0.04 * bow, 0.05 * bow); at(-0.185, 0.47 - 0.04 * bow, 0.05 * bow);
+  for (const s of [1, -1]) {   // elbows
+    const k = s;
+    const down = [0.2 * k, 0.19, 0.0], back_ = [0.14 * k, 0.2, -0.13], rch = [0.2 * k, 0.24, 0.24 + 0.1 * sw * (o.walk == null ? 0 : 1) * 0];
+    const a = down.map((v, i) => v + (back_[i] - v) * back + (rch[i] - (down[i] + (back_[i] - down[i]) * back)) * reach);
+    const sg = o.walk == null ? 0 : (s > 0 ? sw : sw2) * 0.25;
+    at(a[0], a[1], a[2] + sg * 0.6);
+  }
+  for (const s of [1, -1]) {   // hands
+    const k = s;
+    const down = [0.2 * k, -0.09, 0.0], back_ = [0.05 * k, -0.04, -0.22], rch = [0.08 * k, 0.0, 0.5];
+    const a = down.map((v, i) => v + (back_[i] - v) * back + (rch[i] - (down[i] + (back_[i] - down[i]) * back)) * reach);
+    const sg = o.walk == null ? 0 : (s > 0 ? sw : sw2) * 0.3;
+    at(a[0], a[1], a[2] + sg);
+  }
+  at(0.095, -0.02, 0); at(-0.095, -0.02, 0);
+  at(0.11, -0.45, 0.03 + 0.14 * sw), at(-0.11, -0.45, 0.03 + 0.14 * sw2);
+  at(0.11, -0.88 + Math.max(0, sw) * 0.12, 0.28 * sw), at(-0.11, -0.88 + Math.max(0, sw2) * 0.12, 0.28 * sw2);
+  P.forEach((q, i) => { rg[i * 3] = q[0]; rg[i * 3 + 1] = q[1]; rg[i * 3 + 2] = q[2]; });
+  return rg;
+}
 function ragPose(rg) {
   const q = i => [rg[i*3], rg[i*3+1], rg[i*3+2]], hip = q(2), neck = q(1), L = q(3), R = q(4), dir = V.norm(V.sub(neck, hip));
   const f = V.cross(V.sub(L, R), dir), P = { hip, neck, chest:V.lerp(hip, neck, 0.88), head:V.add(q(0), [0, 0, 0]), dir:[0, 1, 0], arms:[], legs:[] };
@@ -4163,6 +4249,51 @@ class Game {
     if (Math.abs(bx - x) < Math.abs(bz - z)) { const south = Math.cos(psi) >= 0; return { x:bx + (south ? -5.2 : 5.2), z:clamp(z, ZS[0], ZS[ZS.length-1]), psi:south ? 0 : Math.PI }; }
     const east = Math.sin(psi) >= 0; return { x:clamp(x, XS[0], XS[XS.length-1]), z:bz + (east ? 5.2 : -5.2), psi:east ? Math.PI/2 : -Math.PI/2 };
   }
+  /* ---------- police: chase, bust, impound ---------- */
+  startBust(cop) {
+    const tr = this.traffic;
+    this.bust = { t:0, cop, ph:'settle', pt:0, rx:this.s.x, rz:this.s.z, ry:this.s.y };
+    for (const c of tr.cars) if (c.chase > 0 || c === cop) { c.chase = 0; c.hold = 14; c.holdDec = 45; }
+    this.sound.siren && this.sound.siren();
+    this.ui.pop('Busted', 'The police caught you');
+    this.ui.wanted(false);
+  }
+  updateBust(dt) {
+    const b = this.bust, s = this.s; if (!b) return; b.t += dt; b.pt += dt;
+    if (b.ph === 'settle') {
+      if (b.t > 1.4) {
+        const rg = s.rider && s.rider.rg; if (rg) { b.rx = rg[6]; b.rz = rg[8]; } b.ry = this.world.ground(b.rx, b.rz).y;
+        const c = b.cop, lf = [Math.cos(c.psi), -Math.sin(c.psi)], side = c.W / 2 + 0.5;
+        b.cx0 = c.x + lf[0] * side; b.cz0 = c.z + lf[1] * side; b.cy0 = this.world.ground(b.cx0, b.cz0).y;
+        const dx = b.rx - b.cx0, dz = b.rz - b.cz0, d = Math.hypot(dx, dz) || 1; b.yaw = Math.atan2(dx, dz); b.walkT = clamp(d / 5.2, 0.9, 3.8);
+        b.dstop = Math.max(0, d - 0.55); b.ph = 'walk'; b.pt = 0;
+      }
+    } else if (b.ph === 'walk') { if (b.pt >= b.walkT) { b.ph = 'cuff'; b.pt = 0; b.clicked = 0; } }
+    else if (b.ph === 'cuff') {
+      if (b.pt > 1.1 && b.clicked < 1) { b.clicked = 1; this.sound.tone('square', 1500, 1200, 0.05, 0.1); this.sound.tone('square', 1800, 1400, 0.05, 0.1, 0.12); }
+      if (b.pt > 2.2) { b.ph = 'wasted'; b.pt = 0; this.ui.busted(true, 0); this.sound.tone('sawtooth', 220, 55, 1.4, 0.18); }
+    } else if (b.ph === 'wasted') {
+      if (b.pt > 4.2) {
+        const P = this.prog.p, fee = Math.min(P.cash, 250); P.cash -= fee; this.prog.feed && this.prog.feed('Impounded: -$' + fee);
+        this.bust = null; this.traffic.clearChase(); this.teleport(SPAWNS[0]); this.ui.busted(false, fee); this.ui.toast(fee ? `Bike released. Impound fee $${fee}` : 'Bike released');
+      } else this.ui.busted(true, Math.min(250, this.prog.p.cash));
+    }
+  }
+  /* the arrest scene: the officer walks over, cuffs the rider's hands behind their back */
+  drawArrest(dl, sc, look) {
+    const b = this.bust; if (!b || !b.cx0) return;
+    const COP = { top:'#16275a', pants:'#0f1736', skin:'#d9a37a', shoes:'#101010', topStyle:'tee', gloves:false, legs:'long', helmet:'none', hair:'#1b130d', hairStyle:'cap', accent:'#16275a' };
+    const f = [Math.sin(b.yaw), Math.cos(b.yaw)];
+    const walkK = b.ph === 'walk' ? Math.min(1, b.pt / b.walkT) : 1, e = walkK * walkK * (3 - 2 * walkK);
+    const cx = b.cx0 + f[0] * b.dstop * e, cz = b.cz0 + f[1] * b.dstop * e, cy = this.world.ground(cx, cz).y;
+    const walking = b.ph === 'walk', ph = this.t * 10;
+    const cuffK = b.ph === 'cuff' || b.ph === 'wasted' ? Math.min(1, (b.ph === 'cuff' ? b.pt : 9) / 0.7) : 0;
+    const bk = b.ph === 'cuff' || b.ph === 'wasted' ? Math.min(1, (b.ph === 'cuff' ? b.pt : 9) / 0.9) : 0;
+    const copRg = standRg(cx, cy, cz, b.yaw, { reach:cuffK, walk:walking ? ph : null, bow:0 });
+    drawRider(dl, sc.parts, M4.id(), ragPose(copRg), COP, 0);
+    const riderRg = standRg(b.rx, b.ry, b.rz, b.yaw, { back:bk, walk:null, bow:0.6 + 0.3 * bk, wob:Math.sin(this.t * 1.3) * 0.02 });
+    drawRider(dl, sc.parts, M4.id(), ragPose(riderRg), look, 0);
+  }
   reset() {
     const s = this.s, p = this.nearestRoad(s.x, s.z, s.psi);
     for (let i = 0; i < 20 && (this.traffic.hit(p.x, p.z, 1.2) || this.world.collide(p.x, p.z, 0.7, 0)); i++) { p.x += Math.sin(p.psi) * 4; p.z += Math.cos(p.psi) * 4; }
@@ -4452,8 +4583,11 @@ class Game {
     s.standAmt = approach(s.standAmt || 0, s.stand ? 1 : 0, 3.5 * dt);
     s.steerVis = s.steer * (0.5 / (1 + Math.abs(s.v) * 0.14));
     s.wheelF = (s.wheelF || 0) + (s.th > 0.05 || s.air ? (s.wheelFv = (s.wheelFv ?? 0) * Math.exp(-0.8*dt)) : (s.wheelFv = s.v / this.spec.R)) * dt;
-    if (s.crashed) { if (!s.crash) { s.crash = { v:this.lastV || 0 }; } if (this.climb) this.updateClimb(dt); else if (s.crashT > 3.2) this.reset(); }
+    if (s.crashed) { if (!s.crash) { s.crash = { v:this.lastV || 0 }; } if (this.climb) this.updateClimb(dt); else if (s.crashT > 3.2 && !this.bust) this.reset(); }
     else this.lastV = s.v;
+    if (this.bust) this.updateBust(dt);
+    else if (s.crashed && this.mode === 'ride' && !this.replay && !this.walking && this.traffic.chasers > 0) { let cop = null, bd = 18; for (const c of this.traffic.cars) if (c.type === 'police' && c.chase > 0) { const d = Math.hypot(c.x - s.x, c.z - s.z); if (d < bd) { bd = d; cop = c; } } if (cop) this.startBust(cop); }
+    this.ui.wanted(!!this.traffic.chasers && !this.bust && !s.crashed && this.mode === 'ride');
   }
   tick(dt) {
     { const sp = this.nearSpot(); if (sp !== this._spot) { this._spot = sp; { const lb = sp ? this.spotLabel(sp) : ''; this.ui.spotHint(lb ? (sp.price ? `F  ${lb} ($${sp.price})` : `F  ${lb}`) : ''); } } }
@@ -4489,7 +4623,7 @@ class Game {
         if (s.batt <= 0.001 && !(this.deadMsg > this.t)) { this.deadMsg = this.t + 8; this.ui.toast('Battery empty. Press Reset for a fresh one.'); }
         this.recT += dt; if (this.recT >= 1/30) { this.recT %= 1/30; this.record(); }
       }
-      for (const e of this.traffic.events) { if (e.type === 'horn') this.sound.horn(0.28 / (1 + Math.hypot(e.x - this.s.x, e.z - this.s.z) * 0.08), e.big); if (e.type === 'rager') this.ui.pop('Road rager!', 'A driver is coming after you'); if (e.type === 'knock') this.sound.thud(4); }
+      for (const e of this.traffic.events) { if (e.type === 'horn') this.sound.horn(0.28 / (1 + Math.hypot(e.x - this.s.x, e.z - this.s.z) * 0.08), e.big); if (e.type === 'rager') this.ui.pop('Road rager!', 'A driver is coming after you'); if (e.type === 'copsee' && !this.bust && Math.hypot(e.x - this.s.x, e.z - this.s.z) < 60) { this.ui.pop('Police pursuit', e.why === 'speeding' ? 'A cop clocked you speeding' : 'A cop saw your wheelie'); this.sound.siren(); } if (e.type === 'knock') this.sound.thud(4); }
       this.traffic.events.length = 0;
     }
     this.sound.update(dt, this.s, this.spec, { motor:this.cfg.motor, wet:this.envNow.wet, night:this.envNow.night > 0.5, muted:paused || this.mode === 'menu' });
@@ -4591,7 +4725,8 @@ class Game {
     const M = bikeMatrix(b, this.bike.geo.wb);
     const frameM = drawBike(dl, this.bike, M, b);
     const look = this.save.rider, geo = this.bike.geo;
-    if (b.crashed && this.climb) {
+    if (b.crashed && this.bust && this.bust.cx0) { this.drawArrest(dl, sc, look); }
+    else if (b.crashed && this.climb) {
       const c = this.climb, q = this.climbPose(c.t), rm = M4.id(), lie = q.lie, e = c.t < 1.1 ? 0 : lie;
       if (c.t < 1.1) { drawCrashed(dl, sc.parts, Object.assign({}, b, { crashT:1.4 }), look); }
       else {
@@ -4740,7 +4875,7 @@ function pushStreak(fx, p, d, w, eye, c, a) {
 }
 
 const UPDATE_LOG = [
-  ['Update 6', ['The wheelie gauge has a small red hand-drag zone (mostly over the red part of the gauge, just under the loop-out point): hold Q or Z with the needle in it to hand drag. Double hand drag pays a lot more','Seat stand now pays well: bigger points the longer you hold it, and more again in a wheelie or in a combo','Seat stand (F): stand with one foot on the seat while the other leg dangles and swings slowly with the bike. Hand drag now makes a scraping sound','Controls card on first load. Hand drag no longer throws dust or skid flakes, and your body stays clear of the bike while dragging','Hand drag (one hand, Q) and Double hand drag (no hands, Z): only in a high wheelie around the 11 o\'clock position, going straight. You drop back off the rear and the free arm touches the road. With one hand the other hand stays on the bar. Turning cancels it','Free arms have no collision with the rider or bike, so they can swing through to touch the road at any angle', 'Pedestrians are ragdolls now: they fly, tumble and slide on the ground, bounce off walls, and get knocked by cars and your bike','One hander now has a floppy ragdoll arm that swings with bumps and turns', 'Arm drag: lean hard toward the free arm (right) while one-handing to drag it on the road', 'No hands (Z): both arms out, steering halved', 'Hands-off tricks score on release or add to wheelie combos']],
+  ['Update 6', ['Cops: police see you speeding (over about 45 mph within 30 m) or wheelieing within 10 m and chase you, and nearby patrol cars join in. If they knock you off, you get cuffed and sent to the impound (fee up to $250) back at Venice Beach spawn. There is an LAPD station near spawn. Outrun them to lose the chase','The wheelie gauge has a small red hand-drag zone (mostly over the red part of the gauge, just under the loop-out point): hold Q or Z with the needle in it to hand drag. Double hand drag pays a lot more','Seat stand now pays well: bigger points the longer you hold it, and more again in a wheelie or in a combo','Seat stand (F): stand with one foot on the seat while the other leg dangles and swings slowly with the bike. Hand drag now makes a scraping sound','Controls card on first load. Hand drag no longer throws dust or skid flakes, and your body stays clear of the bike while dragging','Hand drag (one hand, Q) and Double hand drag (no hands, Z): only in a high wheelie around the 11 o\'clock position, going straight. You drop back off the rear and the free arm touches the road. With one hand the other hand stays on the bar. Turning cancels it','Free arms have no collision with the rider or bike, so they can swing through to touch the road at any angle', 'Pedestrians are ragdolls now: they fly, tumble and slide on the ground, bounce off walls, and get knocked by cars and your bike','One hander now has a floppy ragdoll arm that swings with bumps and turns', 'Arm drag: lean hard toward the free arm (right) while one-handing to drag it on the road', 'No hands (Z): both arms out, steering halved', 'Hands-off tricks score on release or add to wheelie combos']],
   ['Update 5', ['Bikes are listed cheapest to most expensive', 'Trailpedal E1: a pedal-assist e-bike with turning cranks, pedals and legs', 'Update log in Settings', 'Softer cornering look: the bike leans less and the rider carries the turn (handling unchanged)', 'Road rage is more common but only starts when you hit a driver', 'Cars sometimes skid across the road at you: near misses and hits', 'Online riders and cars can collide; everyone shares the same time of day and traffic', 'Code: free 10k']],
   ['Update 4', ['Ragdoll rider falls, backward and forward bike crashes, camera follows the rider', 'Turning animation, chain animation, rounder wheels', 'Reworked landings that read the slope under the wheels', 'Sliding and drifting, Wheelie height and sensitivity settings, wheelie circles and distance combos']],
   ['Update 3', ['10 new bikes: e-dirt, enduro, motard, fat-tire and custom', 'Shops and store interiors, chargers, benches and a workbench', 'Emergency vehicles, pedestrians who stand around, cars that yield to sirens', 'Visual bike damage with free repair, and a 3D Underground Garage', 'Online rooms without accounts: 5 recommended, up to 10']],
@@ -4991,6 +5126,12 @@ class UI {
     if (run.type === 'race' && !run.over) { const q = RACE_ROUTE[RACE_GATES[run.gate]]; dot(q[0], q[1], '#ffb12b', 6); }
     x.restore(); this.arrow(x, [W/2, W*0.62], Math.PI, 11);
   }
+  wanted(on) { const e = $('wanted'); if (e && e.hidden === on) e.hidden = !on; }
+  busted(on, fee) {
+    const e = $('busted'); if (!e) return;
+    if (on) { if (!e.classList.contains('on')) { e.hidden = false; void e.offsetWidth; e.classList.add('on'); } const s = $('bustedSub'); if (s) s.textContent = fee ? `Venice Beach impound lot \u2022 fee $${fee}` : 'Venice Beach impound lot'; }
+    else { e.classList.remove('on'); setTimeout(() => { if (!e.classList.contains('on')) e.hidden = true; }, 900); }
+  }
   gauge(s) {
     const c = $('gauge'), x = c.getContext('2d'), W = c.width, H = c.height, geo = comGeom(s, this.g.spec);
     x.clearRect(0, 0, W, H);
@@ -5112,7 +5253,7 @@ async function boot() {
     }
   } catch (e) { fail(e); return; }
   show(1, 'Ready');
-  ui.g = game; ui.attach(game); window.__game = game; window.__ui = ui; window.__bikes = BIKES; window.__spawns = SPAWNS; window.cleanGarage = cleanGarage; window.__courses = COURSES; window.__ped = { makePedRag, ragVsBox, comGeom };
+  ui.g = game; ui.attach(game); window.__game = game; window.__ui = ui; window.__bikes = BIKES; window.__spawns = SPAWNS; window.cleanGarage = cleanGarage; window.__courses = COURSES; window.__ped = { makePedRag, ragVsBox, comGeom, crash };
   $('loading').hidden = true; ui.firstHelp(game);
   let last = performance.now();
   const loop = now => { const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000)); last = now; if (!window.__manual) game.frame(dt); requestAnimationFrame(loop); };
