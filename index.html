@@ -1116,7 +1116,7 @@ function stepBike(s, inp, sp, assist, env, dt) {
     {   // the free arm is a loose spring: it lags the bike, flops over bumps and swings out in turns; leaning hard to that side drops it to the road
       const w = Math.max(s.onehand, s.nohands || 0), lean = s.lean || 0;
       /* hand drag only happens in a high wheelie, about the 11 o'clock position (front wheel up past ~0.8 rad), going straight */
-      const dragT = (s.onehand > 0.5 || s.nohands > 0.5) && !s.air && s.th > 0.8 && s.th < 1.3 && Math.abs(s.v) > 3 && Math.abs(s.steer || 0) < 0.3 ? clamp((s.th - 0.8) / 0.1, 0, 1) : 0;
+      const dragT = (s.onehand > 0.5 || s.nohands > 0.5) && !s.air && s.th > geo.balance + 0.25 && s.th < geo.balance + 0.49 && Math.abs(s.v) > 3 && Math.abs(s.steer || 0) < 0.3 ? clamp((s.th - geo.balance - 0.25) / 0.06, 0, 1) : 0;
       s.armDrag = approach(s.armDrag || 0, dragT, 5 * dt);
       const tx = lean * 0.45 * w + (s.nohands > s.onehand ? 0 : 0), ty = -0.32 * w - s.armDrag * 0.5, tz = -clamp(s.accel || 0, -8, 8) * 0.03 * w;
       const kx = 70, c = 6.5;
@@ -4207,9 +4207,9 @@ class Game {
     }
     if (s.crashed) { this.seatStandToggle = false; return; }
     {   // hands-off tricks: held while riding, paid out when you let go (or added to a wheelie combo)
-      for (const [key, on, label, base] of [['nh', s.nohands > 0.85 && Math.abs(s.v) > 4, 'No hands', 70], ['ss', s.seatStand > 0.85 && Math.abs(s.v) > 3, s.th > 0.3 ? 'Seat stand wheelie' : 'Seat stand', s.th > 0.3 ? 220 : 130], ['ad', s.armDrag > 0.6, s.nohands > 0.5 ? 'Double hand drag' : 'Hand drag', s.nohands > 0.5 ? 140 : 90]]) {
+      for (const [key, on, label, base] of [['nh', s.nohands > 0.85 && Math.abs(s.v) > 4, 'No hands', 70], ['ss', s.seatStand > 0.85 && Math.abs(s.v) > 3, s.th > 0.3 ? 'Seat stand wheelie' : 'Seat stand', s.th > 0.3 ? 220 : 130], ['ad', s.armDrag > 0.6, s.nohands > 0.5 ? 'Double hand drag' : 'Hand drag', s.nohands > 0.5 ? 380 : 110]]) {
         const hk = '_h' + key;
-        if (on) { this[hk] = (this[hk] || 0) + dt; if (this.trick && this[hk] > 0.8) this.combo(key, label, key === 'ss' ? 0.9 : 0.6, key === 'ss' ? 300 : 200); }
+        if (on) { this[hk] = (this[hk] || 0) + dt; if (this.trick && this[hk] > 0.8) this.combo(key, label, key === 'ss' || (key === 'ad' && s.nohands > 0.5) ? 0.9 : 0.6, key === 'ss' ? 300 : key === 'ad' && s.nohands > 0.5 ? 500 : 200); }
         else if (this[hk]) { if (this[hk] > 1 && !this.trick) this.bank(Math.round(this[hk] * base * (1 + Math.abs(s.v) / 20)), `${label} ${this[hk].toFixed(1)} s`); this[hk] = 0; }
       }
       if (false) { this._dragT = 0.07; const rx = Math.cos(s.psi) * (s.freeK ? -1 : 1), rz = -Math.sin(s.psi) * (s.freeK ? -1 : 1); this.dust(s.x - rx * 0.8 + Math.sin(s.psi) * 0.4, s.z - rz * 0.8 + Math.cos(s.psi) * 0.4, 1.2); }
@@ -4740,7 +4740,7 @@ function pushStreak(fx, p, d, w, eye, c, a) {
 }
 
 const UPDATE_LOG = [
-  ['Update 6', ['Seat stand now pays well: bigger points the longer you hold it, and more again in a wheelie or in a combo','Seat stand (F): stand with one foot on the seat while the other leg dangles and swings slowly with the bike. Hand drag now makes a scraping sound','Controls card on first load. Hand drag no longer throws dust or skid flakes, and your body stays clear of the bike while dragging','Hand drag (one hand, Q) and Double hand drag (no hands, Z): only in a high wheelie around the 11 o\'clock position, going straight. You drop back off the rear and the free arm touches the road. With one hand the other hand stays on the bar. Turning cancels it','Free arms have no collision with the rider or bike, so they can swing through to touch the road at any angle', 'Pedestrians are ragdolls now: they fly, tumble and slide on the ground, bounce off walls, and get knocked by cars and your bike','One hander now has a floppy ragdoll arm that swings with bumps and turns', 'Arm drag: lean hard toward the free arm (right) while one-handing to drag it on the road', 'No hands (Z): both arms out, steering halved', 'Hands-off tricks score on release or add to wheelie combos']],
+  ['Update 6', ['The wheelie gauge has a small red hand-drag zone (mostly over the red part of the gauge, just under the loop-out point): hold Q or Z with the needle in it to hand drag. Double hand drag pays a lot more','Seat stand now pays well: bigger points the longer you hold it, and more again in a wheelie or in a combo','Seat stand (F): stand with one foot on the seat while the other leg dangles and swings slowly with the bike. Hand drag now makes a scraping sound','Controls card on first load. Hand drag no longer throws dust or skid flakes, and your body stays clear of the bike while dragging','Hand drag (one hand, Q) and Double hand drag (no hands, Z): only in a high wheelie around the 11 o\'clock position, going straight. You drop back off the rear and the free arm touches the road. With one hand the other hand stays on the bar. Turning cancels it','Free arms have no collision with the rider or bike, so they can swing through to touch the road at any angle', 'Pedestrians are ragdolls now: they fly, tumble and slide on the ground, bounce off walls, and get knocked by cars and your bike','One hander now has a floppy ragdoll arm that swings with bumps and turns', 'Arm drag: lean hard toward the free arm (right) while one-handing to drag it on the road', 'No hands (Z): both arms out, steering halved', 'Hands-off tricks score on release or add to wheelie combos']],
   ['Update 5', ['Bikes are listed cheapest to most expensive', 'Trailpedal E1: a pedal-assist e-bike with turning cranks, pedals and legs', 'Update log in Settings', 'Softer cornering look: the bike leans less and the rider carries the turn (handling unchanged)', 'Road rage is more common but only starts when you hit a driver', 'Cars sometimes skid across the road at you: near misses and hits', 'Online riders and cars can collide; everyone shares the same time of day and traffic', 'Code: free 10k']],
   ['Update 4', ['Ragdoll rider falls, backward and forward bike crashes, camera follows the rider', 'Turning animation, chain animation, rounder wheels', 'Reworked landings that read the slope under the wheels', 'Sliding and drifting, Wheelie height and sensitivity settings, wheelie circles and distance combos']],
   ['Update 3', ['10 new bikes: e-dirt, enduro, motard, fat-tire and custom', 'Shops and store interiors, chargers, benches and a workbench', 'Emergency vehicles, pedestrians who stand around, cars that yield to sirens', 'Visual bike damage with free repair, and a 3D Underground Garage', 'Online rooms without accounts: 5 recommended, up to 10']],
@@ -5001,6 +5001,9 @@ class UI {
     arc(Math.min(max, bal + 0.12), Math.min(max, bal + 0.3), '#ffb12b', 16);
     arc(Math.min(max, bal + 0.3), max, '#ff4b3e', 16);
     x.strokeStyle = '#fff'; x.lineWidth = 2; x.beginPath(); x.moveTo(cx + Math.cos(bal)*(R-14), cy - Math.sin(bal)*(R-14)); x.lineTo(cx + Math.cos(bal)*(R+14), cy - Math.sin(bal)*(R+14)); x.stroke();
+    /* the small red hand-drag zone: only here (11 o'clock) can you hand drag with Q or Z */
+    { const inZ = s.th > bal + 0.25 && s.th < bal + 0.49, live = inZ && (s.onehand > 0.5 || s.nohands > 0.5); x.save(); if (live) { x.shadowColor = '#ff2a2a'; x.shadowBlur = 14; } arc(bal + 0.25, bal + 0.49, live ? '#ff2a2a' : '#b3262a', 7, R + 14); x.restore();
+      x.fillStyle = live ? '#ff6a6a' : '#e0777a'; x.font = '700 12px "Barlow Condensed", "Arial Narrow", sans-serif'; x.textAlign = 'left'; const la = bal + 0.37; x.fillText(s.nohands > 0.5 ? 'DOUBLE DRAG' : 'HAND DRAG', cx + Math.cos(la) * (R + 26) - 30, Math.max(11, cy - Math.sin(la) * (R + 26) - 4)); }
     const th = clamp(s.th, 0, max);
     // a little bike pitched at the current angle
     x.save(); x.translate(cx, cy); x.rotate(-th); x.strokeStyle = '#fff'; x.lineWidth = 4; x.lineCap = 'round';
@@ -5109,7 +5112,7 @@ async function boot() {
     }
   } catch (e) { fail(e); return; }
   show(1, 'Ready');
-  ui.g = game; ui.attach(game); window.__game = game; window.__ui = ui; window.__bikes = BIKES; window.__spawns = SPAWNS; window.cleanGarage = cleanGarage; window.__courses = COURSES; window.__ped = { makePedRag, ragVsBox };
+  ui.g = game; ui.attach(game); window.__game = game; window.__ui = ui; window.__bikes = BIKES; window.__spawns = SPAWNS; window.cleanGarage = cleanGarage; window.__courses = COURSES; window.__ped = { makePedRag, ragVsBox, comGeom };
   $('loading').hidden = true; ui.firstHelp(game);
   let last = performance.now();
   const loop = now => { const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000)); last = now; if (!window.__manual) game.frame(dt); requestAnimationFrame(loop); };
