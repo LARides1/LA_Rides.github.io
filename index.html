@@ -210,6 +210,12 @@ body.touching #pop{right:auto;left:calc(16px + env(safe-area-inset-left,0px));bo
 .onl .acts{display:flex;gap:8px;flex-wrap:wrap}
 @media (max-height:480px){ #chatlog{top:70px} .onl .chatlog{height:90px} }
 @media (prefers-reduced-motion:reduce){ #pop,#toast{transition:none} }
+#jailchoice{position:fixed;left:50%;bottom:11%;transform:translateX(-50%);z-index:58;width:min(560px,92vw);display:flex;flex-direction:column;gap:8px;background:rgba(10,12,18,.9);border:1px solid #3a3f4b;border-radius:12px;padding:14px}
+#jailchoice .jch{color:#f2f2f2;font:700 15px var(--disp);letter-spacing:.06em;text-transform:uppercase;text-align:center;margin-bottom:2px}
+#jailchoice button{text-align:left;padding:12px 14px;font-size:15px}
+#jailprompt{position:fixed;left:50%;bottom:24%;transform:translateX(-50%);z-index:40;background:rgba(10,12,18,.82);color:#fff;padding:9px 16px;border-radius:10px;font:700 17px var(--disp);letter-spacing:.05em;text-align:center;pointer-events:none}
+#jailprompt i{display:block;margin-top:6px;height:7px;background:#2a2f3a;border-radius:4px;overflow:hidden}
+#jailprompt b{display:block;height:100%;width:0;background:#ff7a1a}
 #wanted{position:absolute;top:64px;left:50%;transform:translateX(-50%);padding:6px 18px;border-radius:4px;font:800 20px var(--disp);letter-spacing:.14em;color:#fff;text-align:center;pointer-events:none;z-index:20;animation:wantedFlash .5s steps(1) infinite;box-shadow:0 0 18px rgba(255,255,255,.25)}
 #wanted small{display:block;font:600 12px var(--disp);letter-spacing:.1em;opacity:.9}
 @keyframes wantedFlash{0%{background:#c4151c}50%{background:#1b46c7}}
@@ -286,7 +292,9 @@ body.touching #pop{right:auto;left:calc(16px + env(safe-area-inset-left,0px));bo
    If the host leaves, the remaining riders race to take over after a short random wait. */
 (function (root) {
   'use strict';
-  const TOPICS = { chat:1, honk:1, race:1 };
+  const TOPICS = { chat:1, honk:1, race:1, cars:1 };
+  const CAP = { cars:12000 };                                      /* the shared-traffic message is larger than chat */
+  const cap = t => CAP[t] || 2000;
   const rid = () => Math.random().toString(36).slice(2, 10);
   const size = o => { try { return JSON.stringify(o).length; } catch (e) { return 1e9; } };
 
@@ -296,7 +304,7 @@ body.touching #pop{right:auto;left:calc(16px + env(safe-area-inset-left,0px));bo
       this.me = rid(); this.pres = {}; this.map = new Map();          /* uid -> presence object (everyone, me included) */
       this.conns = new Map();                                         /* host side: uid -> data connection */
       this.hostConn = null; this.peer = null; this.isHost = false; this.up = false; this.dead = false; this.timer = 0;
-      this.hp = new Set(); this.hc = new Set(); this.ht = { chat:new Set(), honk:new Set(), race:new Set() };
+      this.hp = new Set(); this.hc = new Set(); this.ht = { chat:new Set(), honk:new Set(), race:new Set(), cars:new Set() };
     }
     /* ---- public interface (same shape as the Claude room) ---- */
     connected() { return this.up; }
@@ -311,7 +319,7 @@ body.touching #pop{right:auto;left:calc(16px + env(safe-area-inset-left,0px));bo
     }
     emit(topic, data) {
       if (!TOPICS[topic]) return Promise.reject({ code:'not_permitted' });
-      if (size(data) > 2000) return Promise.reject({ code:'not_permitted' });
+      if (size(data) > cap(topic)) return Promise.reject({ code:'not_permitted' });
       this.deliver(topic, this.me, data, true);
       if (this.up) { if (this.isHost) this.bcast({ t:'emit', topic, peer:this.me, d:data }); else this.send(this.hostConn, { t:'emit', topic, d:data }); }
       return Promise.resolve();
@@ -379,7 +387,7 @@ body.touching #pop{right:auto;left:calc(16px + env(safe-area-inset-left,0px));bo
         if (!this.map.has(this.me)) this.map.set(this.me, this.pres); this.changed();
       } else if (m.t === 'pres' && typeof m.peer === 'string' && m.peer !== this.me && size(m.d) < 4000) { this.map.set(m.peer, m.d); this.changed(); }
       else if (m.t === 'gone' && typeof m.peer === 'string') { this.map.delete(m.peer); this.changed(); }
-      else if (m.t === 'emit' && TOPICS[m.topic] && typeof m.peer === 'string' && m.peer !== this.me && size(m.d) <= 2000) this.deliver(m.topic, m.peer, m.d, false);
+      else if (m.t === 'emit' && TOPICS[m.topic] && typeof m.peer === 'string' && m.peer !== this.me && size(m.d) <= cap(m.topic)) this.deliver(m.topic, m.peer, m.d, false);
     }
     hostAccept(c) {
       let uid = null;
@@ -394,7 +402,7 @@ body.touching #pop{right:auto;left:calc(16px + env(safe-area-inset-left,0px));bo
           this.bcast({ t:'pres', peer:uid, d:this.map.get(uid) || {} }, uid);
         } else if (!uid) return;
         else if (m.t === 'pres' && size(m.d) < 4000) { this.map.set(uid, m.d); this.changed(); this.bcast({ t:'pres', peer:uid, d:m.d }, uid); }
-        else if (m.t === 'emit' && TOPICS[m.topic] && size(m.d) <= 2000) { this.deliver(m.topic, uid, m.d, false); this.bcast({ t:'emit', topic:m.topic, peer:uid, d:m.d }, uid); }
+        else if (m.t === 'emit' && TOPICS[m.topic] && size(m.d) <= cap(m.topic)) { this.deliver(m.topic, uid, m.d, false); this.bcast({ t:'emit', topic:m.topic, peer:uid, d:m.d }, uid); }
       });
       const gone = () => { if (!uid || this.conns.get(uid) !== c) return; this.conns.delete(uid); this.map.delete(uid); this.changed(); this.bcast({ t:'gone', peer:uid }); };
       c.on('close', gone); c.on('error', gone);
@@ -933,6 +941,8 @@ BIKES.push((() => { const a = BIKES.find(b => b.id === 'apex'); return Object.as
 
 /* Sky Hover: a flying bike, same code. Up arrow climbs, Down arrow descends. */
 BIKES.push((() => { const a = BIKES.find(b => b.id === 'admin'); return Object.assign({}, a, { id:'hover', name:'Sky Hover', cls:'Flying bike (code)', fly:true, gold:false, vmax:95, force:36000, frame:'#0f1d33', accent:'#38e8ff' }); })());
+/* Brown Admin: only found in the Venice impound lot. Same stats as the Gold Admin, brown paint. */
+BIKES.push((() => { const a = BIKES.find(b => b.id === 'admin'); return Object.assign({}, a, { id:'brownadmin', name:'Bad Bike', cls:'Impound prototype', frame:'#6b4226', accent:'#c8a070' }); })());
 sortBikesByPrice();
 
 /* The arrows own the front wheel; throttle and brake only change speed.
@@ -1757,7 +1767,7 @@ class World {
     for (let i = Math.floor((x - r)/20); i <= Math.floor((x + r)/20); i++) for (let j = Math.floor((z - r)/20); j <= Math.floor((z + r)/20); j++) {
       const a = this.hash.get(i * 4096 + j); if (!a) continue;
       for (const c of a) {
-        if (y > c.h - 0.2) continue;
+        if (y > c.h - 0.2 || c.off) continue;
         if (c.glass && c.glass.broken) continue;
         if (c.r) {
           const dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz);
@@ -2130,6 +2140,7 @@ class World {
     // neighbourhood shops on free lots (found by scanning the finished map); each is a small enterable store
     const LOTS = [[-844.6, -124, 'clothes', 5, 'Santa Monica'], [-462.6, -418, 'clothes', 5, 'Beverly Hills'], [-118, -544.6, 'store', 6, 'Sunset'], [245.4, -642, 'store', 3, 'Hollywood'], [-108, -350.6, 'clothes', 5, 'Melrose'], [610.6, -160, 'store', 6, 'Downtown'], [840.6, 26, 'store', 3, 'Skid Row'], [66, 883.4, 'bike', 4, 'Long Beach'], [174, 607.4, 'store', 6, 'Compton']];
     this.later(-831, 79, 4200, () => { this.enterable(-841.6, 72, -821.6, 86, -833, -827, '#2a4f8f', this.uv.store[10], 'police'); });
+    this.later(-804, 83, 4201, () => this.impoundLot());
     LOTS.forEach(([lx, lz, kind, board, where], i) => this.later(lx + 13, lz + 9, 4100 + i, () => {
       this.enterable(lx + 3, lz + 2, lx + 23, lz + 16, lx + 11, lx + 17, ['#6f8fb0', '#d27aa8', '#e0c36a'][i % 3], board, kind);
       const sx = lx + 14, sz = lz + 13;
@@ -2141,6 +2152,35 @@ class World {
     this.spots.push({ x:947, z:63.5, r:4.5, kind:'vend', price:4, label:'Cafe: buy a coffee', what:'Coffee' }, { x:922, z:105, r:4.5, kind:'bike', label:'Workshop: repair and garage' });
   }
   /* a small building with a door gap in its south wall that you can ride straight into */
+  /* the Venice Beach impound lot: a fenced yard next to the station. One fence panel can be cut open. */
+  impoundLot() {
+    const X0 = -818, X1 = -790, Z0 = 68, Z1 = 98, cx = (X0 + X1) / 2, cz = (Z0 + Z1) / 2, CX = [-797, -794], m = this.B(cx, cz);
+    const gy = this.ground(cx, cz).y;
+    m.style('#3a3d42', K.PLAIN).box(cx, gy + 0.03, cz, X1 - X0, 0.06, Z1 - Z0);
+    m.style('#d9d9d9', K.PLAIN); for (let z = Z0 + 4; z < Z1 - 2; z += 5.5) m.box(X0 + 8, gy + 0.075, z, 14, 0.02, 0.12);
+    const bars = (xa, za, xb, zb, skipFn) => {
+      const L = Math.hypot(xb - xa, zb - za), n = Math.round(L / 0.9), dx = (xb - xa) / n, dz = (zb - za) / n;
+      m.style('#8f979f', K.PLAIN); for (let i = 0; i <= n; i++) { const x = xa + dx * i, z = za + dz * i; if (skipFn && skipFn(x, z)) continue; m.box(x, 1.2, z, 0.04, 2.4, 0.04); }
+      m.style('#6e757c', K.PLAIN); for (let i = 0; i <= Math.round(L / 3); i++) { const x = xa + (xb - xa) * i / Math.round(L / 3), z = za + (zb - za) * i / Math.round(L / 3); if (skipFn && skipFn(x, z)) continue; m.box(x, 1.35, z, 0.12, 2.7, 0.12); }
+    };
+    const rails = (xa, za, xb, zb) => { const mx = (xa + xb) / 2, mz = (za + zb) / 2, lx = Math.abs(xb - xa) || 0.06, lz = Math.abs(zb - za) || 0.06; m.style('#6e757c', K.PLAIN).box(mx, 2.4, mz, lx, 0.07, lz).box(mx, 0.08, mz, lx, 0.07, lz); m.style('#2b2d30', K.PLAIN).box(mx, 2.62, mz, lx, 0.1, lz); };
+    const gap = (x, z) => z === Z0 && x > CX[0] - 0.02 && x < CX[1] + 0.02;
+    bars(X0, Z0, X1, Z0, gap); bars(X0, Z1, X1, Z1); bars(X0, Z0, X0, Z1); bars(X1, Z0, X1, Z1);
+    rails(X0, Z0, CX[0], Z0); rails(CX[1], Z0, X1, Z0); rails(X0, Z1, X1, Z1); rails(X0, Z0, X0, Z1); rails(X1, Z0, X1, Z1);
+    const F = 'the impound fence';
+    this.box(X0, Z0 - 0.1, CX[0], Z0 + 0.1, 2.4, F); this.box(CX[1], Z0 - 0.1, X1, Z0 + 0.1, 2.4, F); this.box(X0, Z1 - 0.1, X1, Z1 + 0.1, 2.4, F); this.box(X0 - 0.1, Z0, X0 + 0.1, Z1, 2.4, F); this.box(X1 - 0.1, Z0, X1 + 0.1, Z1, 2.4, F);
+    const cut = { x0:CX[0], x1:CX[1], z0:Z0 - 0.1, z1:Z0 + 0.1, h:2.4, what:F, off:false }; this.addCol(cut);
+    // impounded cars
+    const cars = [['#7a1d1d', X0 + 3, Z0 + 6], ['#2d4a7a', X0 + 3, Z0 + 13.5], ['#5a5f66', X0 + 3, Z0 + 21], ['#b08a1e', X0 + 3, Z1 - 2.5], ['#3b6b46', X0 + 9, Z1 - 3]];
+    for (const [c, x, z] of cars) { m.style(c, K.PLAIN).box(x, 0.55, z, 1.9, 0.9, 4.4); m.style('#222a33', K.PLAIN).box(x, 1.2, z - 0.2, 1.7, 0.6, 2.2); m.style('#111', K.PLAIN); for (const sx of [-0.95, 0.95]) for (const sz of [-1.4, 1.4]) m.box(x + sx, 0.33, z + sz, 0.25, 0.66, 0.66); this.box(x - 1, z - 2.2, x + 1, z + 2.2, 1.4, 'an impounded car'); }
+    // floodlights
+    for (const [x, z] of [[X0 + 0.6, Z0 + 0.6], [X1 - 0.6, Z0 + 0.6], [X0 + 0.6, Z1 - 0.6], [X1 - 0.6, Z1 - 0.6]]) { m.style('#4a4e54', K.PLAIN).box(x, 3.4, z, 0.2, 6.8, 0.2); m.style('#fff3cf', 0, { glow:170, night:255 }).box(x, 6.9, z, 1.0, 0.25, 0.6); }
+    // orange cones and tape by the weak panel, and the yard sign
+    m.style('#ff7a1a', K.PLAIN).box(CX[0] - 0.7, 0.3, Z0 - 1.1, 0.35, 0.6, 0.35).box(CX[1] + 0.7, 0.3, Z0 - 1.1, 0.35, 0.6, 0.35).box((CX[0] + CX[1]) / 2, 0.9, Z0 - 1.1, 3.8, 0.05, 0.03);
+    this.sign(-806, 3.4, Z0 - 0.25, 8, 2, Math.PI, this.uv.store[10], 150);
+    // the cut panel is drawn by the game (it disappears when cut)
+    this.impound = { X0, X1, Z0, Z1, cut, pane:{ px:(CX[0] + CX[1]) / 2, pz:Z0, W:CX[1] - CX[0], ang:0 }, bike:{ x:-798, z:80, psi:-0.5 }, slots:[{ x:-798, z:80, psi:-0.5 }, { x:-812, z:95.8, psi:2.6 }, { x:-806, z:77, psi:1.8 }, { x:-794.5, z:91, psi:2.4 }], gapX:(CX[0] + CX[1]) / 2 };
+  }
   enterable(x0, z0, x1, z1, d0, d1, col, board, kind) {
     const H = 3.4, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, m = this.B(cx, cz);
     const sw = (a, b, c, d) => this.wall(a, b, c, d, 0.15, H, col, 'a shop wall', K.STUCCO);
@@ -2704,8 +2744,8 @@ class Traffic {
       if (c.chase > 0) { this.chasers++; continue; }
       if (!player || player.crashed || c.rage > 0 || this.cars.filter(o => o.chase > 0).length >= 3) continue;
       const d = Math.hypot(player.x - c.x, player.z - c.z), sp = Math.abs(player.v || 0);
-      const sees = (sp > 20 && d < 30) || ((player.th || 0) > 0.25 && d < 10 && sp > 2);
-      if (sees) { c.chase = 14; c.lostT = 0; this.events.push({ type:'copsee', x:c.x, z:c.z, why:sp > 20 ? 'speeding' : 'wheelie' }); this.chasers++; }
+      const sees = (sp > 26.8 && d < 30) || ((player.th || 0) > 0.25 && d < 10 && sp > 2);
+      if (sees) { c.chase = 14; c.lostT = 0; this.events.push({ type:'copsee', x:c.x, z:c.z, why:sp > 26.8 ? 'speeding' : 'wheelie' }); this.chasers++; }
     }
     if (this.chasers) for (const c of this.cars) {   // a patrol car close to a chase joins it
       if (c.type !== 'police' || c.chase > 0 || c.fall || c.hold > 0 || !player || player.crashed) continue;
@@ -2722,8 +2762,8 @@ class Traffic {
     const dx = lx - c.x, dz = lz - c.z, d = Math.hypot(dx, dz);
     let da = Math.atan2(dx, dz) - c.psi; da = Math.atan2(Math.sin(da), Math.cos(da));
     c.psi += clamp(da, -(0.4 + 1.9 * Math.min(1, c.v / 6)) * dt, (0.4 + 1.9 * Math.min(1, c.v / 6)) * dt);
-    const want = d < 9 ? Math.max(4, pv + 2) : Math.min(31, 13 + d * 0.5 + pv * 0.85);
-    c.v += clamp(want - c.v, -11 * dt, 8 * dt);
+    const want = d < 9 ? Math.max(4, pv + 2) : Math.min(38, 17 + d * 0.6 + pv * 1.0);
+    c.v += clamp(want - c.v, -12 * dt, 12 * dt);
     const step = c.v * dt, nx = c.x + Math.sin(c.psi) * step, nz = c.z + Math.cos(c.psi) * step, h = this.w.collide(nx, nz, c.W / 2 + 0.25, 0);
     if (h && !h.glass) { c.x = nx + h.nx * (h.depth + 0.02); c.z = nz + h.nz * (h.depth + 0.02); c.v *= 0.9; c.psi += (da >= 0 ? 1 : -1) * 1.0 * dt; } else { c.x = nx; c.z = nz; }
     c.brake = false; c.signal = 0; c.wheel += step / 0.36;
@@ -3501,7 +3541,7 @@ class Net {
     if (this.room) await this.leave(true);
     code = String(code || '').toLowerCase().replace(/[^a-z0-9_.-]/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 40) || 'la-rides';
     this.g.save.mp.code = code; this.g.persist();
-    this.status = 'connecting'; this.err = ''; this.code = code; this.g.ui.onlineChanged();
+    this.status = 'connecting'; this.err = ''; this.code = code; this.noCars = false; this.g.ui.onlineChanged();
     try {
       const api = window.claude && typeof window.claude.use === 'function' ? await window.claude.use('room') : null;
       if (!api) { this.status = 'unavailable'; this.g.ui.onlineChanged(); return; }
@@ -3514,7 +3554,7 @@ class Net {
         nr.on('chat', m => this.onChat(m), fail),
         nr.on('race', m => this.onRace(m), fail),
         nr.on('honk', m => this.onHonk(m), fail),
-        nr.on('cars', m => this.onCars(m), fail),
+        nr.on('cars', m => this.onCars(m), () => { this.noCars = true; }),
       ];
       this.sys(`Joined room "${code}". Share this page and give friends the room name.`);
       this.g.ui.onlineChanged();
@@ -3574,7 +3614,8 @@ class Net {
       this.carT += dt; if (this.carT < 0.1 || !this.connected) return; this.carT = 0;
       const foci = [g.s, ...tr.extra], out = [];
       tr.cars.forEach((c, i) => { if (foci.some(f => Math.abs(f.x - c.x) < 330 && Math.abs(f.z - c.z) < 330)) out.push([i, r2(c.x), r2(c.z), r3(c.psi), c.type, c.color, r2(c.v), c.brake ? 1 : 0, c.signal | 0, r2(c.hyd || 0), r2(c.th || 0), r2(c.lean || 0), c.fall ? 1 : 0]); });
-      this.room.emit('cars', { c:out, tt:r2(tr.time) }).catch(() => { /* next one carries current state */ });
+      if (this.noCars) return;
+      this.room.emit('cars', { c:out, tt:r2(tr.time) }).catch(e => { if (e && e.code === 'not_permitted') this.noCars = true; /* otherwise the next one carries current state */ });
       return;
     }
     if (!tr.frozen) return;
@@ -4066,6 +4107,20 @@ class Game {
     this.bindInput();
     yield [1, 'Ready'];
   }
+  /* suggestions: kept on this device, and also sent to the shared box when this page has one (the owner reads them with a code) */
+  async suggest(text) {
+    text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300); if (!text) return false;
+    const rec = { t:text, at:Date.now(), n:String((this.save.mp && this.save.mp.name) || 'Rider').slice(0, 16) };
+    const L = this.save.suggestions = this.save.suggestions || []; L.push(rec); if (L.length > 100) L.shift(); this.persist();
+    try { const c = window.claude && typeof window.claude.use === 'function' ? window.claude : null, api = c ? await c.use('db') : null, who = c ? await c.use('user') : null; if (api && who) await api.doc('suggestions/' + await who.id()).set({ items:L.slice(-30) }); } catch (e) { /* the local copy is kept */ }
+    return true;
+  }
+  async allSuggestions() {
+    const out = new Map(); const add = r => { if (r && typeof r.t === 'string') out.set(r.at + '|' + r.t, { t:r.t.slice(0, 300), at:+r.at || 0, n:String(r.n || 'Rider').slice(0, 16) }); };
+    for (const r of this.save.suggestions || []) add(r);
+    try { const api = window.claude && typeof window.claude.use === 'function' ? await window.claude.use('db') : null; if (api) { const snap = await api.collection('suggestions').get(); for (const d of snap.docs) { const x = d.data(); for (const r of (x && Array.isArray(x.items) ? x.items : [])) add(r); } } } catch (e) { /* only this device's are shown */ }
+    return [...out.values()].sort((a, b) => b.at - a.at);
+  }
   /* codes typed in Settings */
   redeemCode(raw) {
     const c = String(raw || '').trim().toLowerCase();
@@ -4078,6 +4133,7 @@ class Game {
       this.persist(); this.buildPlayerBike(); this.sound.blip(true); this.ui.toast('Code accepted');
       return 'Code accepted. Every bike is unlocked with Stage 3 motor, battery and brakes. The Gold Admin and the flying Sky Hover are in the Garage tab.';
     }
+    if (c === 'suggestions' || c === 'changes') { this.ui.showSuggestions(this); return 'Opening the suggestions.'; }
     if (c === 'free 10k') {
       const p = this.save.prog; p.codes = p.codes || [];
       if (p.codes.includes('free 10k')) return 'You already used that code.';
@@ -4088,10 +4144,12 @@ class Game {
     return 'That code is not valid.';
   }
   persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch (e) { /* private window: settings last for this visit */ } }
-  bikeBase() { return BIKES.find(b => b.id === this.save.bike) || BIKES[0]; }
-  bikeConfig(id = this.save.bike) { return makeBikeConfig(id, this.save.garage[id]); }
+  curBikeId() { return this.loan || this.save.bike; }
+  bikeBase() { const id = this.curBikeId(); return BIKES.find(b => b.id === id) || BIKES[0]; }
+  setLoan(id) { if ((this.loan || null) === (id || null)) return; this.loan = id || null; this.buildPlayerBike(); }
+  bikeConfig(id = this.curBikeId()) { return makeBikeConfig(id, this.loan ? null : this.save.garage[id]); }
   setBikeOption(key, val) { const id = this.save.bike; this.save.garage[id] = Object.assign({}, this.save.garage[id], { [key]:val }); this.persist(); this.buildPlayerBike(); }
-  selectBike(id) { this.save.bike = id; this.dmg = 0; this.persist(); this.buildPlayerBike(); this.s.batt = 1; const b = BIKES.find(x => x.id === id); if (b && b.fly && this.ui && this.ui.toast) this.ui.toast('Sky Hover: Up arrow climbs, Down arrow descends'); }
+  selectBike(id) { this.loan = null; this.save.bike = id; this.dmg = 0; this.persist(); this.buildPlayerBike(); this.s.batt = 1; const b = BIKES.find(x => x.id === id); if (b && b.fly && this.ui && this.ui.toast) this.ui.toast('Sky Hover: Up arrow climbs, Down arrow descends'); }
   /* visual-only damage: scuffed, dulled paint and a dead headlight after hard crashes; free repair in the Garage; never changes stats */
   dmgApply(cfg) {
     const d = this.dmg | 0; if (!d || !this.save.settings.damage) return;
@@ -4120,7 +4178,7 @@ class Game {
 
   /* ---------- input ---------- */
   bindInput() {
-    const used = ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight','KeyQ','KeyE','KeyZ','KeyX','KeyV','KeyC','KeyM','KeyP','KeyR','KeyL','KeyH','KeyG','KeyF','Escape','Enter','Tab'];
+    const used = ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space','ShiftLeft','ShiftRight','KeyQ','KeyE','KeyZ','KeyX','KeyV','KeyC','KeyM','KeyP','KeyR','KeyL','KeyH','KeyG','KeyF','Escape','Enter','Tab','Digit1','Digit2'];
     addEventListener('keydown', e => {
       if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.code !== 'Escape') return;
       if (this.mode === 'menu' && e.code !== 'Escape') return;
@@ -4161,6 +4219,8 @@ class Game {
     this.ui.toast(this.walking ? 'Walking your bike. W/S to move, G to get back on' : 'Back on the bike');
   }
   press(code) {
+    if (this.bust && this.bust.ph === 'choice') { if (code === 'Digit1') return this.payImpound(); if (code === 'Digit2') return this.beginBreakout(); return; }
+    if (this.jail) { if (code === 'KeyF') return this.jailAct(); if (code === 'Escape') {} else if (code !== 'Tab' && code !== 'KeyM' && code !== 'KeyC' && code !== 'Enter') return; }
     if (code === 'Tab') return this.ui.phone.toggle();
     if (code === 'Escape') { if (this.ui.phone.open) return this.ui.phone.toggle(false); if (this.ui.onlineOpen) return this.ui.openOnline(false); if (this.ui.mapOpen) return this.ui.showMap(false); if (this.replay) return this.exitReplay(); return this.mode === 'menu' ? this.resume() : this.openMenu(); }
     if (code === 'KeyM') return this.ui.showMap(!this.ui.mapOpen);
@@ -4273,12 +4333,103 @@ class Game {
       if (b.pt > 1.1 && b.clicked < 1) { b.clicked = 1; this.sound.tone('square', 1500, 1200, 0.05, 0.1); this.sound.tone('square', 1800, 1400, 0.05, 0.1, 0.12); }
       if (b.pt > 2.2) { b.ph = 'wasted'; b.pt = 0; this.ui.busted(true, 0); this.sound.tone('sawtooth', 220, 55, 1.4, 0.18); }
     } else if (b.ph === 'wasted') {
-      if (b.pt > 4.2) {
-        const P = this.prog.p, fee = Math.min(P.cash, 250); P.cash -= fee; this.prog.feed && this.prog.feed('Impounded: -$' + fee);
-        this.bust = null; this.traffic.clearChase(); this.teleport(SPAWNS[0]); this.ui.busted(false, fee); this.ui.toast(fee ? `Bike released. Impound fee $${fee}` : 'Bike released');
-      } else this.ui.busted(true, Math.min(250, this.prog.p.cash));
+      this.ui.busted(true, Math.min(250, this.prog.p.cash));
+      if (b.pt > 2.4) { b.ph = 'choice'; b.pt = 0; this.ui.jailChoice(true, Math.min(250, this.prog.p.cash), () => this.payImpound(), () => this.beginBreakout()); }
     }
   }
+  payImpound() {
+    const P = this.prog.p, fee = Math.min(P.cash, 250); P.cash -= fee; this.prog.feed && this.prog.feed('Impounded: -$' + fee);
+    this.bust = null; this.traffic.clearChase(); this.teleport(SPAWNS[0]); this.ui.jailChoice(false); this.ui.busted(false, fee); this.ui.toast(fee ? `Bike released. Impound fee $${fee}` : 'Bike released');
+  }
+  /* ---------- breaking the bike out of the impound lot ---------- */
+  beginBreakout() {
+    const w = this.world; w.around(-804, 80, 260); for (let i = 0; i < 80 && !w.impound; i++) w.pump(25);
+    const im = w.impound; if (!im) return this.payImpound();
+    im.cut.off = false; im.pane.cut = false;     /* the lot resets every time: fence repaired, bikes back */
+    this.setLoan(null);
+    const keep = this.s.batt, dist = this.s.dist; this.bust = null; this.traffic.clearChase(); this.ui.jailChoice(false); this.ui.busted(false, 0);
+    this.walking = false; this.standToggle = false; this.seatStandToggle = false;
+    const px = (im.pane.px) + 2.5, pz = im.Z0 - 6;
+    this.s = newBikeState(px, pz, 0); this.s.batt = keep; this.s.dist = dist; this.s.y = w.ground(px, pz).y; this.s.crashed = false;
+    const own = this.save.bike, ids = [own, 'brownadmin', 'redline', 'strip', 'talon'].filter((id, i, a) => a.indexOf(id) === i && BIKES.some(b => b.id === id)).slice(0, 4), lot = [];
+    ids.forEach((id, i) => {
+      const sp = im.slots[i], base = BIKES.find(b => b.id === id), cfg = makeBikeConfig(id, id === own ? this.save.garage[id] : null), st = newBikeState(sp.x, sp.z, sp.psi);
+      st.batt = +(0.08 + Math.random() * 0.92).toFixed(2); st.y = w.ground(sp.x, sp.z).y;   /* every bike in the lot has a random charge */
+      lot.push({ id, own:id === own, name:base.name, st, bike:this.scene.makeBike(effectiveSpec(base, cfg), cfg) });
+    });
+    this.jail = { x:px, z:pz, yaw:0, lot, hop:null, cutT:0, startT:0, startFor:null, cutDone:false, alarmT:0, copsOut:false, moving:false, tick:0, im };
+    this.cam.yaw = 0; this.cam.eye = null; this.cam.cine = null; this.trick = null; this.replayBuf = []; this.mount = 0;
+    this.ui.pop('Break out', 'Hop the fence, cut a way out, then jump start any bike in the lot');
+  }
+  jailNear() {
+    const J = this.jail, im = J.im, pane = im.pane, out = {};
+    out.fence = J.z < im.Z0 + 0.5 ? (J.z > im.Z0 - 1.9 && J.x > im.X0 + 1.5 && J.x < im.X1 - 1.5 ? 'out' : null) : (J.z < im.Z0 + 1.9 && J.x > im.X0 + 1.5 && J.x < im.X1 - 1.5 ? 'in' : null);
+    out.cut = !J.cutDone && Math.abs(J.x - pane.px) < 2.4 && Math.abs(J.z - pane.pz) < 2.2;
+    out.bike = null; let bd = 2.4; for (const e of J.lot) { const d = Math.hypot(J.x - e.st.x, J.z - e.st.z); if (d < bd) { bd = d; out.bike = e; } }
+    return out;
+  }
+  jailAct() {
+    const J = this.jail; if (!J || J.hop) return;
+    const n = this.jailNear();
+    if (n.fence && !n.cut && !n.bike) { const im = J.im, inside = n.fence === 'out';   /* 'out' = standing outside the fence */ J.hop = { t:0, fx:J.x, fz:J.z, tx:J.x, tz:inside ? im.Z0 + 1.5 : im.Z0 - 1.5 }; J.yaw = inside ? 0 : Math.PI; this.sound.blip(true); }
+  }
+  jailStep(dt) {
+    const J = this.jail, s = this.s, im = J.im, k = c => this.keys.has(c);
+    J.tick += dt;
+    if (J.hop) {
+      const h = J.hop; h.t += dt / 0.95; const e = Math.min(1, h.t); J.x = h.fx + (h.tx - h.fx) * e; J.z = h.fz + (h.tz - h.fz) * e; J.hy = Math.sin(Math.PI * e) * 1.15 + 0.0; J.moving = false;
+      if (h.t >= 1) { J.hop = null; J.hy = 0; }
+    } else {
+      J.hy = 0;
+      const turn = (k('KeyA') || k('ArrowLeft') ? 1 : 0) - (k('KeyD') || k('ArrowRight') ? 1 : 0), fw = (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 0.6 : 0), run = k('ShiftLeft') || k('ShiftRight');
+      const n = this.jailNear(), holding = k('KeyF') && (n.cut || (n.bike && J.cutDone));
+      J.yaw += turn * 2.4 * dt;
+      if (!holding && fw) {
+        const sp = (run ? 5.2 : 3) * fw * dt, nx = J.x + Math.sin(J.yaw) * sp, nz = J.z + Math.cos(J.yaw) * sp, hit = this.world.collide(nx, nz, 0.35, 0);
+        if (hit) { J.x = nx + hit.nx * hit.depth; J.z = nz + hit.nz * hit.depth; } else { J.x = nx; J.z = nz; }
+      }
+      J.moving = !holding && !!fw;
+      if (k('KeyF') && n.cut) { J.cutT += dt; if ((J.tick * 7 | 0) !== ((J.tick - dt) * 7 | 0)) this.sound.tone('sawtooth', 2400 + Math.random() * 900, 1500, 0.07, 0.07); if (J.cutT >= 2.6) { J.cutDone = true; im.cut.off = true; im.pane.cut = true; this.sound.siren(); J.alarmT = 12; this.ui.pop('Fence cut', 'Alarm! Police arrive in about 12 seconds. Move!'); } }
+      else J.cutT = Math.max(0, J.cutT - dt * 2);
+      if (n.bike !== J.startFor) { J.startFor = n.bike; J.startT = 0; }
+      if (k('KeyF') && n.bike && J.cutDone) { J.startT += dt; if ((J.tick * 5 | 0) !== ((J.tick - dt) * 5 | 0)) this.sound.tone('square', 900 + J.startT * 400, 700, 0.05, 0.08); if (J.startT >= 3) this.finishBreakout(n.bike); }
+      else J.startT = Math.max(0, J.startT - dt * 2);
+    }
+    if (!this.jail) return;
+    this.jailAlarm(dt);
+    s.x = J.x; s.z = J.z; s.psi = J.yaw; s.y = this.world.ground(J.x, J.z).y; s.v = 0; s.crashed = false;
+    // prompt
+    const n = J.hop ? {} : this.jailNear();
+    let txt = null, prog = 0;
+    if (J.hop) txt = null;
+    else if (n.cut) { txt = 'Hold F: cut the fence'; prog = J.cutT / 2.6; }
+    else if (n.bike) { txt = J.cutDone ? 'Hold F: jump start the ' + n.bike.name + (n.bike.own ? ' (yours)' : '') + ', battery ' + Math.round(n.bike.st.batt * 100) + '%' : 'Cut the fence first'; prog = J.startT / 3; }
+    else if (n.fence) txt = n.fence === 'out' ? 'F: hop the fence' : 'F: hop back out';
+    else txt = J.cutDone ? 'Get to your bike' : 'Find the fence. Walk to the orange cones, hold F to cut';
+    this.ui.jailPrompt(txt, prog);
+  }
+  jailAlarm(dt) {
+    const J = this.jail; if (!J || !J.cutDone || J.copsOut) return;
+    J.alarmT -= dt; if (J.alarmT <= 0) { J.copsOut = true; this.spawnImpoundCops(2); this.ui.toast('Police are here!'); }
+  }
+  spawnImpoundCops(n) {
+    const tr = this.traffic;
+    for (let k = 0; k < n; k++) { const c = tr.makeCar(false); tr.place(c, this.s, 110, 200); c.type = 'police'; c.L = 4.7; c.W = 1.88; c.v = 10; c.chase = 14; c.lostT = 0; tr.cars.push(c); }
+    for (const c of tr.cars) if (c.type === 'police' && !c.fall && Math.hypot(c.x - this.s.x, c.z - this.s.z) < 260) { c.chase = Math.max(c.chase || 0, 14); c.lostT = 0; }
+  }
+  finishBreakout(pick) {
+    const J = this.jail, im = J.im, p = pick.st, keep = p.batt, dist = this.s.dist;
+    const psi = Math.atan2(im.gapX - p.x, im.Z0 - 4 - p.z);
+    for (const e of J.lot) this.scene.freeBike(e.bike);
+    this.setLoan(pick.own ? null : pick.id); this.dmg = 0;
+    this.s = newBikeState(p.x, p.z, psi); this.s.batt = keep; this.s.dist = dist; this.s.y = p.y;
+    this.cam.yaw = psi; this.cam.eye = null; this.jail = null; this.mount = 1; this.ui.jailPrompt(null, 0); this.sound.blip(true);
+    this.ui.pop('Engine on', pick.own ? 'Go! The police are coming' : pick.name + ' is yours until you swap bikes');
+    if (!J.copsOut) this.jailCops = Math.max(0, J.alarmT);
+  }
+  /* cops still on the way when you roll out of the lot */
+  lateCops(dt) { if (this.jailCops == null) return; this.jailCops -= dt; if (this.jailCops <= 0) { this.jailCops = null; this.spawnImpoundCops(2); this.ui.toast('Police are here!'); } }
+
   /* the arrest scene: the officer walks over, cuffs the rider's hands behind their back */
   drawArrest(dl, sc, look) {
     const b = this.bust; if (!b || !b.cx0) return;
@@ -4555,11 +4706,12 @@ class Game {
     this.env2.wet = this.envNow.wet;
     if (this.walking) { inp.lean = 0; inp.hop = false; inp.stand = false; inp.front = 0; inp.onehand = false; inp.leg = false; inp.nohands = false; inp.throttle = (inp.throttle || 0) * 0.5; if (this.s.crashed || this.mode !== 'ride') this.walking = false; }
     this.s.invuln = !!this.spec.noCrash;
-    const ev = this.mode === 'menu' ? [] : stepBike(this.s, inp, this.spec, this.save.settings.assist, this.env2, dt);
+    if (this.jail) this.jailStep(dt); else this.lateCops(dt);
+    const ev = this.mode === 'menu' || this.jail ? [] : stepBike(this.s, inp, this.spec, this.save.settings.assist, this.env2, dt);
     const s = this.s;
     if (this.pendingKnock) { ev.push({ type:'bump', hit:Math.min(8, this.pendingKnock), what:'another rider' }); this.ui.pop('Biker down', 'You knocked a rider off'); this.pendingKnock = 0; }
     if (this.walking && !s.crashed) { s.v = clamp(s.v, -1.3, 1.8); s.th = 0; s.om = 0; s.air = false; }
-    if (this.mode !== 'menu') {
+    if (this.mode !== 'menu' && !this.jail) {
       const h = this.traffic.hit(s.x, s.z, 0.15);
       if (h && !s.crashed && s.y < 1.4) {
         const c = h.car, rel = Math.abs(s.v - c.v * Math.cos(c.psi - s.psi));
@@ -4587,7 +4739,7 @@ class Game {
     else this.lastV = s.v;
     if (this.bust) this.updateBust(dt);
     else if (s.crashed && this.mode === 'ride' && !this.replay && !this.walking && this.traffic.chasers > 0) { let cop = null, bd = 18; for (const c of this.traffic.cars) if (c.type === 'police' && c.chase > 0) { const d = Math.hypot(c.x - s.x, c.z - s.z); if (d < bd) { bd = d; cop = c; } } if (cop) this.startBust(cop); }
-    this.ui.wanted(!!this.traffic.chasers && !this.bust && !s.crashed && this.mode === 'ride');
+    this.ui.wanted(!!this.traffic.chasers && !this.bust && !s.crashed && this.mode === 'ride', this.traffic.chasers);
   }
   tick(dt) {
     { const sp = this.nearSpot(); if (sp !== this._spot) { this._spot = sp; { const lb = sp ? this.spotLabel(sp) : ''; this.ui.spotHint(lb ? (sp.price ? `F  ${lb} ($${sp.price})` : `F  ${lb}`) : ''); } } }
@@ -4623,7 +4775,7 @@ class Game {
         if (s.batt <= 0.001 && !(this.deadMsg > this.t)) { this.deadMsg = this.t + 8; this.ui.toast('Battery empty. Press Reset for a fresh one.'); }
         this.recT += dt; if (this.recT >= 1/30) { this.recT %= 1/30; this.record(); }
       }
-      for (const e of this.traffic.events) { if (e.type === 'horn') this.sound.horn(0.28 / (1 + Math.hypot(e.x - this.s.x, e.z - this.s.z) * 0.08), e.big); if (e.type === 'rager') this.ui.pop('Road rager!', 'A driver is coming after you'); if (e.type === 'copsee' && !this.bust && Math.hypot(e.x - this.s.x, e.z - this.s.z) < 60) { this.ui.pop('Police pursuit', e.why === 'speeding' ? 'A cop clocked you speeding' : 'A cop saw your wheelie'); this.sound.siren(); } if (e.type === 'knock') this.sound.thud(4); }
+      for (const e of this.traffic.events) { if (e.type === 'horn') this.sound.horn(0.28 / (1 + Math.hypot(e.x - this.s.x, e.z - this.s.z) * 0.08), e.big); if (e.type === 'rager') this.ui.pop('Road rager!', 'A driver is coming after you'); if (e.type === 'copsee' && !this.bust && Math.hypot(e.x - this.s.x, e.z - this.s.z) < 60) { this.ui.pop('Police pursuit', e.why === 'speeding' ? 'Police clocked you speeding' : 'Police saw your wheelie'); this.sound.siren(); } if (e.type === 'knock') this.sound.thud(4); }
       this.traffic.events.length = 0;
     }
     this.sound.update(dt, this.s, this.spec, { motor:this.cfg.motor, wet:this.envNow.wet, night:this.envNow.night > 0.5, muted:paused || this.mode === 'menu' });
@@ -4722,10 +4874,14 @@ class Game {
       if (P.broken) { dl.add(sc.shards[Math.abs((P.px * 7 + P.pz * 13) | 0) % 3], m, [0.8, 0.92, 1], 0, false); this.drawChips(dl, sc, P); }
       else dl.add(sc.mull, m, null, 0, false);
     }
-    const M = bikeMatrix(b, this.bike.geo.wb);
-    const frameM = drawBike(dl, this.bike, M, b);
+    const J = this.jail, im = this.world.impound;
+    if (im && im.pane && Math.abs(im.pane.px - b.x) < 120 && Math.abs(im.pane.pz - b.z) < 120 && !im.pane.cut) { const pm = M4.id(); M4.translate(pm, im.pane.px, 1.3, im.pane.pz); M4.scale(pm, im.pane.W, 2.5, 1); dl.add(sc.mull, pm, [0.62, 0.68, 0.74], 0, false); }
+    const M = bikeMatrix(b, this.bike.geo.wb); let frameM = null;
+    if (J) { for (const e of J.lot) drawBike(dl, e.bike, bikeMatrix(e.st, e.bike.geo.wb), e.st); }
+    else frameM = drawBike(dl, this.bike, bikeMatrix(b, this.bike.geo.wb), b);
     const look = this.save.rider, geo = this.bike.geo;
-    if (b.crashed && this.bust && this.bust.cx0) { this.drawArrest(dl, sc, look); }
+    if (J) { const rg = standRg(J.x, (b.y || 0) + (J.hy || 0), J.z, J.yaw, { walk:J.moving ? this.t * 9 : null, bow:J.cutT > 0.05 || J.startT > 0.05 ? 0.8 : 0 }); drawRider(dl, sc.parts, M4.id(), ragPose(rg), look, 0); }
+    else if (b.crashed && this.bust && this.bust.cx0) { this.drawArrest(dl, sc, look); }
     else if (b.crashed && this.climb) {
       const c = this.climb, q = this.climbPose(c.t), rm = M4.id(), lie = q.lie, e = c.t < 1.1 ? 0 : lie;
       if (c.t < 1.1) { drawCrashed(dl, sc.parts, Object.assign({}, b, { crashT:1.4 }), look); }
@@ -4856,7 +5012,7 @@ class Game {
         else if (ms < 14.5 && this.resScale < 1) { if (++this.upT >= 4) { this.resScale = Math.min(1, this.resScale * 1.06); this.upT = 0; } }
         else this.upT = 0;
         this.lowT = ms > 21 && this.resScale <= 0.56 ? this.lowT + 1 : 0;
-        if (this.lowT >= 6 && this.qName !== 'low') { this.qDrop++; this.lowT = 0; this.resScale = 0.85; this.applyQuality(); this.ui.toast('Graphics lowered to keep the ride smooth'); }
+        if (this.lowT >= 6 && this.qName !== 'low' && !this.save.settings.qLock) { this.qDrop++; this.lowT = 0; this.resScale = 0.85; this.applyQuality(); this.ui.toast('Graphics lowered to keep the ride smooth'); }
       }
     }
   }
@@ -4875,7 +5031,7 @@ function pushStreak(fx, p, d, w, eye, c, a) {
 }
 
 const UPDATE_LOG = [
-  ['Update 6', ['Cops: police see you speeding (over about 45 mph within 30 m) or wheelieing within 10 m and chase you, and nearby patrol cars join in. If they knock you off, you get cuffed and sent to the impound (fee up to $250) back at Venice Beach spawn. There is an LAPD station near spawn. Outrun them to lose the chase','The wheelie gauge has a small red hand-drag zone (mostly over the red part of the gauge, just under the loop-out point): hold Q or Z with the needle in it to hand drag. Double hand drag pays a lot more','Seat stand now pays well: bigger points the longer you hold it, and more again in a wheelie or in a combo','Seat stand (F): stand with one foot on the seat while the other leg dangles and swings slowly with the bike. Hand drag now makes a scraping sound','Controls card on first load. Hand drag no longer throws dust or skid flakes, and your body stays clear of the bike while dragging','Hand drag (one hand, Q) and Double hand drag (no hands, Z): only in a high wheelie around the 11 o\'clock position, going straight. You drop back off the rear and the free arm touches the road. With one hand the other hand stays on the bar. Turning cancels it','Free arms have no collision with the rider or bike, so they can swing through to touch the road at any angle', 'Pedestrians are ragdolls now: they fly, tumble and slide on the ground, bounce off walls, and get knocked by cars and your bike','One hander now has a floppy ragdoll arm that swings with bumps and turns', 'Arm drag: lean hard toward the free arm (right) while one-handing to drag it on the road', 'No hands (Z): both arms out, steering halved', 'Hands-off tricks score on release or add to wheelie combos']],
+  ['Update 6', ['Suggestions box (blue) on the first-load card; enter the code suggestions in Settings to read them all in a pop up', 'Police only chase for speeding above 60 mph, drive faster, and a counter shows how many police are on you. Impound bikes have random batteries and the Bad Bike is hidden in the back corner by the cars. Impound breakout: 4 bikes to choose from (yours, a Bad Bike, a Redline, a Strip), the lot resets every time, and the alarm gives you 12 seconds before the police arrive', 'Impound lot is real now: after the police cuff you, choose to pay the fee or break your bike out. Walk to the Venice impound yard next to the LAPD station, hop the fence, hold F to cut the orange-coned panel (it sets off the alarm and calls 2 police), then hold F at your bike to jump start it and ride out. First load also asks your graphics level (Ultra, High, Medium, Low) and keeps it until you change it','Police: police see you speeding (over about 45 mph within 30 m) or wheelieing within 10 m and chase you, and nearby patrol cars join in. If they knock you off, you get cuffed and sent to the impound (fee up to $250) back at Venice Beach spawn. There is an LAPD station near spawn. Outrun them to lose the chase','The wheelie gauge has a small red hand-drag zone (mostly over the red part of the gauge, just under the loop-out point): hold Q or Z with the needle in it to hand drag. Double hand drag pays a lot more','Seat stand now pays well: bigger points the longer you hold it, and more again in a wheelie or in a combo','Seat stand (F): stand with one foot on the seat while the other leg dangles and swings slowly with the bike. Hand drag now makes a scraping sound','Controls card on first load. Hand drag no longer throws dust or skid flakes, and your body stays clear of the bike while dragging','Hand drag (one hand, Q) and Double hand drag (no hands, Z): only in a high wheelie around the 11 o\'clock position, going straight. You drop back off the rear and the free arm touches the road. With one hand the other hand stays on the bar. Turning cancels it','Free arms have no collision with the rider or bike, so they can swing through to touch the road at any angle', 'Pedestrians are ragdolls now: they fly, tumble and slide on the ground, bounce off walls, and get knocked by cars and your bike','One hander now has a floppy ragdoll arm that swings with bumps and turns', 'Arm drag: lean hard toward the free arm (right) while one-handing to drag it on the road', 'No hands (Z): both arms out, steering halved', 'Hands-off tricks score on release or add to wheelie combos']],
   ['Update 5', ['Bikes are listed cheapest to most expensive', 'Trailpedal E1: a pedal-assist e-bike with turning cranks, pedals and legs', 'Update log in Settings', 'Softer cornering look: the bike leans less and the rider carries the turn (handling unchanged)', 'Road rage is more common but only starts when you hit a driver', 'Cars sometimes skid across the road at you: near misses and hits', 'Online riders and cars can collide; everyone shares the same time of day and traffic', 'Code: free 10k']],
   ['Update 4', ['Ragdoll rider falls, backward and forward bike crashes, camera follows the rider', 'Turning animation, chain animation, rounder wheels', 'Reworked landings that read the slope under the wheels', 'Sliding and drifting, Wheelie height and sensitivity settings, wheelie circles and distance combos']],
   ['Update 3', ['10 new bikes: e-dirt, enduro, motard, fat-tire and custom', 'Shops and store interiors, chargers, benches and a workbench', 'Emergency vehicles, pedestrians who stand around, cars that yield to sirens', 'Visual bike damage with free repair, and a 3D Underground Garage', 'Online rooms without accounts: 5 recommended, up to 10']],
@@ -5016,7 +5172,7 @@ class UI {
       this.seg(body, 'Jump to', [[7,'Morning'],[13,'Noon'],[17.8,'Golden hour'],[22,'Night']], S.hour, save('hour'));
       this.seg(body, 'Clock runs', [[true,'On'],[false,'Paused']], S.cycle, save('cycle'));
       this.seg(body, 'Weather', [['clear','Clear'],['gloom','Marine layer'],['rain','Rain']], S.weather, save('weather'));
-      this.seg(body, 'Graphics', [['low','Low'],['medium','Medium'],['high','High'],['ultra','Ultra']], S.quality, save('quality', () => { g.qDrop = 0; g.resScale = 1; g.dtAvg = 1 / 60; g.applyQuality(); }));
+      this.seg(body, 'Graphics', [['low','Low'],['medium','Medium'],['high','High'],['ultra','Ultra']], S.quality, save('quality', () => { S.qLock = true; g.qDrop = 0; g.resScale = 1; g.dtAvg = 1 / 60; g.applyQuality(); }));
       this.seg(body, 'Auto sharpness', [[true,'On'],[false,'Off']], S.autoRes !== false, save('autoRes', v => { if (!v) { g.resScale = 1; g.resize(); } }));
       this.seg(body, 'Show FPS', [[false,'Off'],[true,'On']], !!S.showFps, save('showFps', v => { $('fps').hidden = !v; }));
       body.appendChild(el('p', 'note', 'Auto sharpness lowers the picture resolution when your device struggles and raises it again when it can cope. If it still cannot keep up it steps the graphics down. Ultra is for fast computers.'));
@@ -5049,18 +5205,50 @@ class UI {
     body.scrollTop = this.lastTab === this.tab ? scroll : 0; this.lastTab = this.tab;
   }
   /* a one-time controls card the first time the game loads */
+  showSuggestions(game) {
+    const wrap = el('div'); wrap.style.cssText = 'position:fixed;inset:0;z-index:80;background:rgba(8,10,16,.78);display:flex;align-items:center;justify-content:center;padding:16px';
+    const card = el('div'); card.style.cssText = 'background:#14181f;color:#eef1f6;border-radius:14px;padding:14px 16px;max-width:560px;width:100%;max-height:86vh;display:flex;flex-direction:column;font:14px/1.4 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.5)';
+    const h = el('h2', null, 'Suggestions'); h.style.cssText = 'margin:0 0 8px;font-size:18px'; card.appendChild(h);
+    const list = el('div', null, 'Loading…'); list.style.cssText = 'overflow:auto;flex:1;min-height:60px;display:flex;flex-direction:column;gap:6px'; card.appendChild(list);
+    const x = el('button', null, 'Close'); x.style.cssText = 'margin-top:10px;padding:9px;border:0;border-radius:9px;background:#2a6bff;color:#fff;font:700 14px system-ui,sans-serif;cursor:pointer'; x.onclick = () => wrap.remove(); card.appendChild(x);
+    wrap.appendChild(card); document.body.appendChild(wrap);
+    game.allSuggestions().then(rows => {
+      list.textContent = ''; if (!rows.length) { list.textContent = 'No suggestions yet.'; return; }
+      for (const r of rows) { const d = el('div'); d.style.cssText = 'background:#1d222c;border-radius:8px;padding:7px 10px;overflow-wrap:anywhere'; const m = el('small', null, r.n + ' · ' + new Date(r.at).toLocaleString()); m.style.cssText = 'display:block;color:#8fa6d6;font-size:11px'; d.appendChild(m); d.appendChild(el('span', null, r.t)); list.appendChild(d); }
+    });
+  }
   firstHelp(game) {
-    if (window.__manual || navigator.webdriver || game.save.seenControls) return;
+    if (window.__manual || navigator.webdriver || (game.save.seenControls && game.save.seenGfx)) return;
     const wrap = el('div'); wrap.style.cssText = 'position:fixed;inset:0;z-index:60;background:rgba(8,10,16,.72);display:flex;align-items:center;justify-content:center;padding:16px';
-    const card = el('div'); card.style.cssText = 'background:#14181f;color:#eef1f6;border-radius:14px;padding:18px 20px;max-width:560px;width:100%;max-height:88vh;overflow:auto;font:14px/1.45 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.5)';
-    card.appendChild(el('h2', null, 'Controls')); card.firstChild.style.cssText = 'margin:0 0 8px;font-size:20px';
-    const t = el('table'); t.style.cssText = 'width:100%;border-collapse:collapse';
-    [['Throttle','W'],['Rear brake / front brake','S / X'],['Steer','A D or ← →'],['Wheelie: lift / lower the front','↓ / ↑'],['Bunny hop (hold, release)','Space'],['Stand / sit','V'],['One hand (hand drag in a high wheelie)','Q'],['No hands (double hand drag in a high wheelie)','Z'],['Seat stand (one foot on the seat)','F'],['Leg out','E'],['Camera / Map / Reset','C / M / R'],['Headlight / horn','L / H'],['Menu and all controls','Esc']].forEach(([a, k]) => { const tr = el('tr'); const td1 = el('td', null, a), td2 = el('td', null, k); td1.style.cssText = 'padding:5px 0;border-bottom:1px solid #262c37'; td2.style.cssText = 'padding:5px 0 5px 12px;border-bottom:1px solid #262c37;text-align:right;font-weight:700;white-space:nowrap'; tr.append(td1, td2); t.appendChild(tr); });
+    const card = el('div'); card.style.cssText = 'background:#14181f;color:#eef1f6;border-radius:14px;padding:12px 16px;max-width:600px;width:100%;max-height:96vh;overflow:auto;font:13px/1.35 system-ui,sans-serif;box-shadow:0 10px 40px rgba(0,0,0,.5)';
+    card.appendChild(el('h2', null, 'Controls')); card.firstChild.style.cssText = 'margin:0 0 6px;font-size:17px';
+    const t = el('div'); t.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:0 20px;font-size:12px;line-height:1.3';
+    [['Throttle','W'],['Brakes (rear / front)','S / X'],['Steer','A D or ← →'],['Wheelie up / down','↓ / ↑'],['Bunny hop','Space'],['Stand / sit','V'],['One hand (hand drag)','Q'],['No hands (double drag)','Z'],['Seat stand','F'],['Leg out','E'],['Camera / Map / Reset','C / M / R'],['Headlight / horn','L / H'],['Menu and all controls','Esc']].forEach(([a, k]) => { const r = el('div'); r.style.cssText = 'display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-bottom:1px solid #262c37'; const k2 = el('b', null, k); k2.style.cssText = 'white-space:nowrap;color:#ffb12b'; r.appendChild(el('span', null, a)); r.appendChild(k2); t.appendChild(r); });
     card.appendChild(t);
-    const p = el('p', null, 'You can find this list again in the menu under Controls. On touch screens, use the on-screen buttons and drag to look around.'); p.style.cssText = 'margin:10px 0;color:#9aa4b5;font-size:13px'; card.appendChild(p);
-    const b = el('button', null, 'Got it, let me ride'); b.style.cssText = 'width:100%;padding:11px;border:0;border-radius:10px;background:#ff7a1a;color:#fff;font:700 15px system-ui,sans-serif;cursor:pointer';
-    const close = () => { wrap.remove(); window.removeEventListener('keydown', onKey, true); game.save.seenControls = true; game.persist(); };
-    const onKey = e => { if (e.code === 'Enter' || e.code === 'Space' || e.code === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+    const gh = el('div', null, 'Graphics'); gh.style.cssText = 'margin:8px 0 4px;font-weight:700;font-size:14px'; card.appendChild(gh);
+    const gb = el('div'); gb.style.cssText = 'display:grid;grid-template-columns:repeat(4,1fr);gap:6px'; const gbtn = {};
+    const cur = game.save.settings.quality;
+    [['ultra', 'Ultra', 'fast computer'], ['high', 'High', 'good computer'], ['medium', 'Medium', 'school computer'], ['low', 'Low', 'potato']].forEach(([q, n, d]) => {
+      const b2 = el('button'); b2.innerHTML = `<b>${n}</b><br><small>${d}</small>`; b2.style.cssText = 'padding:5px 2px;border-radius:8px;border:2px solid #343b49;background:#1d222c;color:#eef1f6;font:600 12px system-ui,sans-serif;cursor:pointer;line-height:1.2';
+      const paint = () => { const on = game.save.settings.quality === q && game.save.settings.qLock; b2.style.borderColor = on ? '#ff7a1a' : '#343b49'; b2.style.background = on ? '#3a2412' : '#1d222c'; };
+      b2.onclick = () => { game.save.settings.quality = q; game.save.settings.qLock = true; game.qDrop = 0; game.resScale = 1; game.dtAvg = 1 / 60; game.applyQuality(); game.persist(); Object.values(gbtn).forEach(f => f()); };
+      gbtn[q] = paint; paint(); gb.appendChild(b2);
+    });
+    card.appendChild(gb);
+    const gn = el('div', null, 'Your pick is kept until you change it in Settings. Unpicked, the game picks for you and may lower graphics if it lags.'); gn.style.cssText = 'margin-top:4px;color:#9aa4b5;font-size:11px'; card.appendChild(gn);
+    const p = el('p', null, 'Find this list again in the menu under Controls. Touch screens use the on-screen buttons.'); p.style.cssText = 'margin:6px 0;color:#9aa4b5;font-size:11px'; card.appendChild(p);
+    const sb = el('div'); sb.style.cssText = 'margin:8px 0;padding:8px 10px;border-radius:10px;background:#12306b;border:1px solid #2a6bff';
+    const sh = el('div', null, 'Suggestions'); sh.style.cssText = 'font-weight:700;font-size:13px;margin-bottom:5px;color:#cfe0ff';
+    const sr = el('div'); sr.style.cssText = 'display:flex;gap:6px';
+    const si = el('input'); si.type = 'text'; si.maxLength = 300; si.placeholder = 'Tell me what to add or change'; si.style.cssText = 'flex:1;min-width:0;padding:7px 9px;border-radius:7px;border:1px solid #2a6bff;background:#0b1d42;color:#fff;font:13px system-ui,sans-serif';
+    const ss = el('button', null, 'Send'); ss.style.cssText = 'padding:7px 14px;border:0;border-radius:7px;background:#2a6bff;color:#fff;font:700 13px system-ui,sans-serif;cursor:pointer';
+    const sm = el('div'); sm.style.cssText = 'font-size:11px;color:#cfe0ff;min-height:14px;margin-top:3px';
+    const sendSug = async () => { const v = si.value; if (!v.trim()) return; si.value = ''; sm.textContent = (await game.suggest(v)) ? 'Thanks, your suggestion was saved.' : ''; };
+    ss.onclick = sendSug; si.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); sendSug(); } };
+    sr.appendChild(si); sr.appendChild(ss); sb.appendChild(sh); sb.appendChild(sr); sb.appendChild(sm); card.appendChild(sb);
+    const b = el('button', null, 'Got it, let me ride'); b.style.cssText = 'width:100%;padding:9px;border:0;border-radius:10px;background:#ff7a1a;color:#fff;font:700 14px system-ui,sans-serif;cursor:pointer';
+    const close = () => { wrap.remove(); window.removeEventListener('keydown', onKey, true); game.save.seenControls = true; game.save.seenGfx = true; game.persist(); };
+    const onKey = e => { if (e.target && e.target.tagName === 'INPUT') return; if (e.code === 'Enter' || e.code === 'Space' || e.code === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
     b.onclick = close; card.appendChild(b); wrap.appendChild(card); document.body.appendChild(wrap); window.addEventListener('keydown', onKey, true); b.focus();
   }
   modeChanged(type) { this.mode = type; $('result').hidden = true; $('modebox').hidden = type === 'free' || type === 'cruise'; if (type === 'cruise') this.toast('Your crew is right behind you'); }
@@ -5126,7 +5314,19 @@ class UI {
     if (run.type === 'race' && !run.over) { const q = RACE_ROUTE[RACE_GATES[run.gate]]; dot(q[0], q[1], '#ffb12b', 6); }
     x.restore(); this.arrow(x, [W/2, W*0.62], Math.PI, 11);
   }
-  wanted(on) { const e = $('wanted'); if (e && e.hidden === on) e.hidden = !on; }
+  jailChoice(on, fee, pay, brk) {
+    let e = $('jailchoice');
+    if (!e) { e = document.createElement('div'); e.id = 'jailchoice'; document.body.appendChild(e); }
+    e.hidden = !on; if (!on) return; e.textContent = '';
+    const h = el('div', 'jch', 'Your bike is in the Venice Beach impound lot'); const a = el('button', 'chip on wide', fee ? `1. Pay the impound fee ($${fee}) and get released` : '1. Get released (no cash to pay)'), b = el('button', 'chip wide', '2. Break your bike out: hop the fence, cut it open, jump start it');
+    a.onclick = pay; b.onclick = brk; e.append(h, a, b);
+  }
+  jailPrompt(txt, prog) {
+    let e = $('jailprompt');
+    if (!e) { e = document.createElement('div'); e.id = 'jailprompt'; e.innerHTML = '<span></span><i><b></b></i>'; document.body.appendChild(e); }
+    if (!txt) { e.hidden = true; return; } e.hidden = false; e.firstChild.textContent = txt; const bar = e.lastChild; bar.style.visibility = prog > 0.01 ? 'visible' : 'hidden'; bar.firstChild.style.width = Math.min(100, prog * 100) + '%';
+  }
+  wanted(on, n) { const e = $('wanted'); if (!e) return; if (e.hidden === on) e.hidden = !on; if (on && n !== this.wantN) { this.wantN = n; const c = e.querySelector('small'); if (c) c.textContent = n + ' POLICE ON YOU · lose them or get busted'; } }
   busted(on, fee) {
     const e = $('busted'); if (!e) return;
     if (on) { if (!e.classList.contains('on')) { e.hidden = false; void e.offsetWidth; e.classList.add('on'); } const s = $('bustedSub'); if (s) s.textContent = fee ? `Venice Beach impound lot \u2022 fee $${fee}` : 'Venice Beach impound lot'; }
