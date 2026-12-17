@@ -942,7 +942,7 @@ BIKES.push((() => { const a = BIKES.find(b => b.id === 'apex'); return Object.as
 /* Sky Hover: a flying bike, same code. Up arrow climbs, Down arrow descends. */
 BIKES.push((() => { const a = BIKES.find(b => b.id === 'admin'); return Object.assign({}, a, { id:'hover', name:'Sky Hover', cls:'Flying bike (code)', fly:true, gold:false, vmax:95, force:36000, frame:'#0f1d33', accent:'#38e8ff' }); })());
 /* Brown Admin: only found in the Venice impound lot. Same stats as the Gold Admin, brown paint. */
-BIKES.push((() => { const a = BIKES.find(b => b.id === 'admin'); return Object.assign({}, a, { id:'brownadmin', name:'Bad Bike', cls:'Impound prototype', frame:'#6b4226', accent:'#c8a070' }); })());
+BIKES.push((() => { const a = BIKES.find(b => b.id === 'admin'); return Object.assign({}, a, { id:'brownadmin', name:'Bad Bike', cls:'Impound prototype', noCrash:false, frame:'#6b4226', accent:'#c8a070' }); })());
 sortBikesByPrice();
 
 /* The arrows own the front wheel; throttle and brake only change speed.
